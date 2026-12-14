@@ -40,7 +40,7 @@ cloudcost/
 │   ├── package.json
 │   ├── jest.config.js
 │   └── tsconfig.json
-├── Dockerfile                 # Multi-stage build (node:24.22.3-alpine3.24)
+├── Dockerfile                 # Multi-stage build (node:24.24.0-alpine3.25)
 ├── ecosystem.config.js        # PM2 process manager config for dev
 ├── env-dev.js                 # Local dev credentials (gitignored)
 └── docs/dev/                  # Dev scripts (run-dev-env.sh, run-dev-dependencies-rebuild.sh)
@@ -171,12 +171,12 @@ Priority order: **environment variables > `config.json` > class defaults**.
 
 Multi-stage Dockerfile:
 
-- **Builder stage:** `node:24.22.3-alpine3.24`, installs build tools, runs `npm ci && npm run build && npm prune --omit=dev` so only production modules are carried over
-- **Runtime stage:** `node:24.22.3-alpine3.24`, copies the pruned `node_modules`, `dist/`, `config.json`, and `package.json`, and sets `NODE_ENV=production`
+- **Builder stage:** `node:24.24.0-alpine3.25`, installs build tools, runs `npm ci && npm run build && npm prune --omit=dev` so only production modules are carried over
+- **Runtime stage:** `node:24.24.0-alpine3.25`, copies the pruned `node_modules`, `dist/`, `config.json`, and `package.json`, and sets `NODE_ENV=production`
 - Runs as the non-root `node` user (`USER node`)
 - Entry point: `dist/App.js`
 - The server declares `engines.node >= 24.0.0`
-- CI reuses pinned `devopsplaybook-io/common-utils` workflows at commit `574a859114c8cac9d963d9d32cefc8f47d30bfd4` (bump deliberately together)
+- CI reuses pinned `devopsplaybook-io/common-utils` workflows at commit `67516ebd64bb3d4fcc5117941675254ba44aa9b9` (bump deliberately together)
 
 ## Important Notes
 
@@ -210,4 +210,5 @@ Multi-stage Dockerfile:
   git commit -m "chore: bump version to <new-minor>.0"
   ```
 
+- `@types/node-cron` is deliberately **not** a dependency: `node-cron` 4.x ships its own types, and the `@types` package is a deprecated stub past version 3.x. Do not re-add it.
 - The PR Check also runs the dependency-audit gate (`audit_enabled: true` in `.github/workflows/pr-check.yml`): an unallowlisted high/critical **production** advisory fails the build; dev advisories are reported only. If a high/critical advisory can only be accepted temporarily, add a time-bounded entry to `.github/audit-allowlist.json` using the schema `{ "advisories": [{ "id", "package", "scope": "runtime", "expires", "reason", "owner" }] }`; fix or upgrade instead whenever possible.
