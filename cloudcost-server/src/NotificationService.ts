@@ -6,7 +6,8 @@ import {
   GetProviderFetchStatus,
   MarkFetchFailureAlerted,
 } from "./FetchStatus";
-import { LLM_BALANCE_SOURCES } from "./Metrics";
+import { LLM_BALANCE_SOURCES, AI_TOKEN_BALANCE_SOURCES } from "./Metrics";
+import { AITokenBucket } from "./cloud/CostBreakdownInterface";
 import { OTelLogger } from "./OTelContext";
 import { GetProviderConfigIssues } from "./ProviderConfigCheck";
 
@@ -290,6 +291,82 @@ export function NotificationResetLLMBalances(): void {
   previousLLMBalanceStates.clear();
 }
 
+type AITokenUsageState = "ok" | "error";
+
+// Track the usage state observed at the previous check per AI-token provider
+// so the quota-exceeded alert is transition-only. A missing entry means no
+// previous check yet (startup baseline), which never notifies.
+const previousAITokenUsageStates = new Map<string, AITokenUsageState>();
+
+function formatPercent(value: number): string {
+  return Number.isInteger(value) ? `${value}%` : `${value.toFixed(2)}%`;
+}
+
+/**
+ * Check AI token quota usage and send an `error` notification when a provider
+ * crosses into an exceeded state (`isQuotaExceeded=true` or normalized
+ * `totalUsagePercent >= 100`). The alert is transition-only per provider: the
+ * first check establishes the baseline, recovery is silent but re-arms the
+ * alert, and a failed delivery is retried on the next check. Amounts are
+ * reported in credits, never as USD/CNY.
+ */
+export async function NotificationCheckAITokenUsage(): Promise<void> {
+  if (!notificationClient || !notificationClient.isEnabled()) {
+    return;
+  }
+
+  for (const source of AI_TOKEN_BALANCE_SOURCES) {
+    if (!config[source.configFlag]) {
+      continue;
+    }
+    const usage = source.usage;
+    const totalUsagePercent = usage?.totalUsagePercent;
+    const exceeded =
+      usage?.isQuotaExceeded === true ||
+      (totalUsagePercent !== undefined && totalUsagePercent >= 100);
+    const state: AITokenUsageState = exceeded ? "error" : "ok";
+    const previousState = previousAITokenUsageStates.get(source.provider);
+
+    if (previousState === undefined) {
+      previousAITokenUsageStates.set(source.provider, state);
+      continue;
+    }
+    if (state === "ok") {
+      // Silent recovery re-arms the alert for a later crossing.
+      previousAITokenUsageStates.set(source.provider, "ok");
+      continue;
+    }
+    if (previousState === state) {
+      continue;
+    }
+
+    const details =
+      totalUsagePercent !== undefined
+        ? `usage ${formatPercent(totalUsagePercent)}${usage?.isQuotaExceeded === true ? ", quota marked exceeded" : ""}`
+        : "quota marked exceeded";
+    const title = `AI token quota exceeded: ${source.provider}`;
+    const body = `${source.provider} AI token quota exceeded (${details}).\n\n${buildAITokenBalancesTable()}`;
+
+    const response = await notificationClient.error(title, body, "cloudcost");
+    if (response) {
+      previousAITokenUsageStates.set(source.provider, state);
+      logger.info(`AI token usage notification sent: ${title}`);
+    } else {
+      logger.warn(
+        `AI token usage notification delivery failed, retrying on the next check: ${title}`,
+      );
+    }
+  }
+}
+
+/**
+ * Reset the AI token usage tracking (useful for testing).
+ * The next check re-establishes the baseline and never notifies.
+ */
+export function NotificationResetAITokenUsage(): void {
+  previousAITokenUsageStates.clear();
+}
+
 /**
  * Send a `warning` notification for every enabled provider whose fetch has
  * failed at least `COST_FETCH_FAILURE_ALERT_THRESHOLD` consecutive times
@@ -350,6 +427,32 @@ export async function NotificationCheckFetchFailures(): Promise<void> {
     }
     const title = `LLM credit fetch failing: ${source.provider}`;
     const body = `${source.provider} credit fetch has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
+
+    const response = await notificationClient.warning(title, body, "cloudcost");
+    if (response) {
+      MarkFetchFailureAlerted(source.provider);
+      logger.info(`Fetch failure notification sent: ${title}`);
+    } else {
+      logger.warn(
+        `Fetch failure notification delivery failed, retrying on the next check: ${title}`,
+      );
+    }
+  }
+
+  for (const source of AI_TOKEN_BALANCE_SOURCES) {
+    if (!config[source.configFlag]) {
+      continue;
+    }
+    const status = GetProviderFetchStatus(source.provider);
+    if (
+      !status ||
+      status.consecutiveFailures < threshold ||
+      status.failureAlerted
+    ) {
+      continue;
+    }
+    const title = `AI token balance fetch failing: ${source.provider}`;
+    const body = `${source.provider} AI token balance fetch has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
 
     const response = await notificationClient.warning(title, body, "cloudcost");
     if (response) {
@@ -546,6 +649,51 @@ function buildLLMCreditsTable(includeFetchStatus = false): string {
   return lines.join("\n");
 }
 
+const AI_TOKEN_BUCKETS: AITokenBucket[] = ["plan", "addon", "dedicated"];
+
+/**
+ * Build the Markdown "AI token balances" table (all enabled providers ×
+ * buckets, in credits) shared by the monthly summary and the AI token quota
+ * alert bodies. A dedicated bucket holds provider-specific credits (for Qoder,
+ * Bot-only expiring packages) kept separate from the usable plan + addon
+ * balance. When `includeFetchStatus` is set, provider rows are annotated with
+ * the state of their last balance fetch.
+ */
+function buildAITokenBalancesTable(includeFetchStatus = false): string {
+  const lines: string[] = ["## AI token balances", ""];
+  const enabledSources = AI_TOKEN_BALANCE_SOURCES.filter(
+    (source) => config[source.configFlag],
+  );
+  if (enabledSources.length === 0) {
+    lines.push("No AI token balance tracking enabled.");
+    return lines.join("\n");
+  }
+  lines.push(
+    `| Provider | ${AI_TOKEN_BUCKETS.map((b) => `${b} (credits)`).join(" | ")} |`,
+    `| ${AI_TOKEN_BUCKETS.map(() => "---").join(" | ")} |`,
+  );
+  for (const source of enabledSources) {
+    const cells = AI_TOKEN_BUCKETS.map((bucket) => {
+      const value = source.buckets[bucket];
+      return value !== undefined && Number.isFinite(value) && value >= 0
+        ? value.toFixed(2)
+        : "-";
+    });
+    const status = includeFetchStatus
+      ? GetProviderFetchStatus(source.provider)
+      : undefined;
+    const providerLabel = !includeFetchStatus
+      ? source.provider
+      : status?.lastAttemptSuccess === false
+        ? `${source.provider} (last fetch failed)`
+        : !status?.lastSuccessAt
+          ? `${source.provider} (no successful fetch yet)`
+          : source.provider;
+    lines.push(`| ${providerLabel} | ${cells.join(" | ")} |`);
+  }
+  return lines.join("\n");
+}
+
 /**
  * Build the Markdown body of the monthly cost summary from the latest known
  * in-memory metrics (the same data the OTel gauges in Metrics.ts expose).
@@ -616,6 +764,8 @@ export function NotificationBuildSummaryBody(): string {
   }
 
   lines.push(buildLLMCreditsTable(true));
+  lines.push("");
+  lines.push(buildAITokenBalancesTable(true));
 
   return lines.join("\n");
 }

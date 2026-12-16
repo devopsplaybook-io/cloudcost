@@ -5,6 +5,8 @@ import {
   deepseekBalances,
   jevBalances,
   moonshotAIBalances,
+  qoderQuotaUsage,
+  qoderTokenBalances,
   zaiBalances,
 } from "./CloudDefinitions";
 import { Config } from "./Config";
@@ -14,11 +16,13 @@ import {
   ResetFetchStatuses,
 } from "./FetchStatus";
 import {
+  NotificationCheckAITokenUsage,
   NotificationCheckBudget,
   NotificationCheckFetchFailures,
   NotificationCheckLLMBalances,
   NotificationCheckThreshold,
   NotificationInit,
+  NotificationResetAITokenUsage,
   NotificationResetBudget,
   NotificationResetLLMBalances,
   NotificationResetThreshold,
@@ -65,9 +69,15 @@ describe("NotificationService", () => {
     moonshotAIBalances.USD = 0;
     zaiBalances.USD = 0;
     jevBalances.USD = 0;
+    qoderTokenBalances.plan = undefined;
+    qoderTokenBalances.addon = undefined;
+    qoderTokenBalances.dedicated = undefined;
+    delete qoderQuotaUsage.totalUsagePercent;
+    delete qoderQuotaUsage.isQuotaExceeded;
     ResetFetchStatuses();
     NotificationResetThreshold();
     NotificationResetLLMBalances();
+    NotificationResetAITokenUsage();
     NotificationResetBudget();
   });
 
@@ -337,6 +347,61 @@ describe("NotificationService", () => {
       await NotificationSendSummary();
 
       expect(client.info).not.toHaveBeenCalled();
+    });
+
+    it("should render the AI token balances table separately from LLM credits", async () => {
+      const client = givenNotificationsClient(true);
+      qoderTokenBalances.plan = 0;
+      qoderTokenBalances.addon = 143;
+      qoderTokenBalances.dedicated = 1000;
+      RecordFetchSuccess("qoder", new Date());
+
+      const config = new Config();
+      config.COST_ENABLED_QODER = true;
+      NotificationInit(config);
+
+      await NotificationSendSummary();
+
+      const body = client.info.mock.calls[0][1] as string;
+      expect(body).toContain("## AI token balances");
+      expect(body).toContain(
+        "| Provider | plan (credits) | addon (credits) | dedicated (credits) |",
+      );
+      expect(body).toContain("| qoder | 0.00 | 143.00 | 1000.00 |");
+      const llmSection = body.slice(
+        body.indexOf("## LLM remaining credits"),
+        body.indexOf("## AI token balances"),
+      );
+      expect(llmSection).not.toContain("qoder");
+    });
+
+    it("should annotate Qoder fetch status and render unknown buckets as -", async () => {
+      const client = givenNotificationsClient(true);
+      qoderTokenBalances.plan = 0;
+      qoderTokenBalances.addon = undefined;
+      RecordFetchFailure("qoder", new Date(), "timeout");
+
+      const config = new Config();
+      config.COST_ENABLED_QODER = true;
+      NotificationInit(config);
+
+      await NotificationSendSummary();
+
+      const body = client.info.mock.calls[0][1] as string;
+      expect(body).toContain(
+        "| qoder (last fetch failed) | 0.00 | - | - |",
+      );
+    });
+
+    it("should state when no AI token provider is enabled", async () => {
+      const client = givenNotificationsClient(true);
+      NotificationInit(new Config());
+
+      await NotificationSendSummary();
+
+      const body = client.info.mock.calls[0][1] as string;
+      expect(body).toContain("## AI token balances");
+      expect(body).toContain("No AI token balance tracking enabled.");
     });
   });
 
@@ -833,6 +898,170 @@ describe("NotificationService", () => {
     });
   });
 
+  describe("NotificationCheckAITokenUsage", () => {
+    function givenEnabledConfig(): Config {
+      const config = new Config();
+      config.COST_ENABLED_QODER = true;
+      NotificationInit(config);
+      return config;
+    }
+
+    it("should not notify on the first check even when exceeded (startup baseline)", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderQuotaUsage.isQuotaExceeded = true;
+      qoderQuotaUsage.totalUsagePercent = 100;
+
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).not.toHaveBeenCalled();
+    });
+
+    it("should send an error notification when the quota transitions to exceeded", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderTokenBalances.plan = 300;
+      qoderQuotaUsage.totalUsagePercent = 88;
+      qoderQuotaUsage.isQuotaExceeded = false;
+      await NotificationCheckAITokenUsage();
+
+      qoderTokenBalances.plan = 0;
+      qoderQuotaUsage.totalUsagePercent = 100;
+      qoderQuotaUsage.isQuotaExceeded = true;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).toHaveBeenCalledTimes(1);
+      expect(client.error).toHaveBeenCalledWith(
+        "AI token quota exceeded: qoder",
+        "qoder AI token quota exceeded (usage 100%, quota marked exceeded).\n\n## AI token balances\n\n| Provider | plan (credits) | addon (credits) | dedicated (credits) |\n| --- | --- | --- |\n| qoder | 0.00 | - | - |",
+        "cloudcost",
+      );
+      const body = client.error.mock.calls[0][1] as string;
+      expect(body).not.toContain("$");
+      expect(body).not.toContain("USD");
+      expect(body).not.toContain("CNY");
+      expect(client.warning).not.toHaveBeenCalled();
+    });
+
+    it("should trigger on normalized totalUsagePercent >= 100 without isQuotaExceeded", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 120;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).toHaveBeenCalledTimes(1);
+      expect(client.error).toHaveBeenCalledWith(
+        "AI token quota exceeded: qoder",
+        "qoder AI token quota exceeded (usage 120%).\n\n## AI token balances\n\n| Provider | plan (credits) | addon (credits) | dedicated (credits) |\n| --- | --- | --- |\n| qoder | - | - | - |",
+        "cloudcost",
+      );
+    });
+
+    it("should not notify again while the quota stays exceeded", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+      expect(client.error).toHaveBeenCalledTimes(1);
+
+      qoderQuotaUsage.totalUsagePercent = 110;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).toHaveBeenCalledTimes(1);
+    });
+
+    it("should retry a notification whose delivery failed", async () => {
+      const client = givenNotificationsClient(true);
+      client.error.mockResolvedValueOnce(null);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+      expect(client.error).toHaveBeenCalledTimes(1);
+
+      await NotificationCheckAITokenUsage();
+      expect(client.error).toHaveBeenCalledTimes(2);
+    });
+
+    it("should recover silently and re-arm the alert for a later crossing", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+      expect(client.error).toHaveBeenCalledTimes(1);
+
+      qoderQuotaUsage.totalUsagePercent = 50;
+      await NotificationCheckAITokenUsage();
+      expect(client.error).toHaveBeenCalledTimes(1);
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).toHaveBeenCalledTimes(2);
+    });
+
+    it("should re-establish the baseline after a reset", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+      NotificationResetAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).not.toHaveBeenCalled();
+    });
+
+    it("should not evaluate a provider that is disabled", async () => {
+      const client = givenNotificationsClient(true);
+      const config = new Config();
+      NotificationInit(config);
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).not.toHaveBeenCalled();
+    });
+
+    it("should not notify when the notifications integration is disabled", async () => {
+      const client = givenNotificationsClient(false);
+      givenEnabledConfig();
+      qoderQuotaUsage.totalUsagePercent = 90;
+      await NotificationCheckAITokenUsage();
+
+      qoderQuotaUsage.totalUsagePercent = 100;
+      await NotificationCheckAITokenUsage();
+
+      expect(client.error).not.toHaveBeenCalled();
+    });
+
+    it("should not emit a USD or CNY low-credit alert for Qoder", async () => {
+      const client = givenNotificationsClient(true);
+      givenEnabledConfig();
+      qoderTokenBalances.addon = 143;
+      await NotificationCheckLLMBalances();
+      qoderTokenBalances.addon = 0;
+      await NotificationCheckLLMBalances();
+
+      expect(client.warning).not.toHaveBeenCalled();
+      expect(client.error).not.toHaveBeenCalled();
+    });
+  });
+
   describe("NotificationCheckFetchFailures", () => {
     function givenEnabledConfig(): Config {
       const config = new Config();
@@ -974,6 +1203,24 @@ describe("NotificationService", () => {
       await NotificationCheckFetchFailures();
 
       expect(client.warning).not.toHaveBeenCalled();
+    });
+
+    it("should notify for a failing Qoder AI token fetch", async () => {
+      const client = givenNotificationsClient(true);
+      const config = new Config();
+      config.COST_ENABLED_QODER = true;
+      NotificationInit(config);
+      for (let i = 0; i < 3; i++) {
+        RecordFetchFailure("qoder", new Date(), "timeout");
+      }
+
+      await NotificationCheckFetchFailures();
+
+      expect(client.warning).toHaveBeenCalledWith(
+        "AI token balance fetch failing: qoder",
+        "qoder AI token balance fetch has failed 3 consecutive times. Last error: timeout. Last successful fetch: never.",
+        "cloudcost",
+      );
     });
   });
 

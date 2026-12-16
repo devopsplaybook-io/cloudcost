@@ -41,6 +41,9 @@ describe("ProviderConfigCheck", () => {
       "MOONSHOTAI_API_KEY",
       "ZAI_API_KEY",
       "JEV_API_KEY",
+      "QODER_PERSONAL_ACCESS_TOKEN",
+      "QODER_API_BASE",
+      "QODER_MACHINE_ID",
     ]) {
       delete process.env[key];
     }
@@ -155,6 +158,51 @@ describe("ProviderConfigCheck", () => {
     expect(mockLogger.warn).toHaveBeenCalledWith(
       "Provider Jev is enabled but has invalid configuration: JEV_API_KEY must be an OpenRouter key (sk-or-v1-...) to read a remaining credit",
     );
+  });
+
+  it("warns when Qoder is enabled without a personal access token", () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Provider Qoder is enabled but missing configuration: QODER_PERSONAL_ACCESS_TOKEN",
+    );
+  });
+
+  it("does not warn about Qoder when its token is set", () => {
+    process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-test";
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("warns about an invalid Qoder API base URL", () => {
+    process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-test";
+    process.env.QODER_API_BASE = "ftp://qoder.example";
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Provider Qoder is enabled but has invalid configuration: QODER_API_BASE must be a valid http or https URL (got 'ftp://qoder.example')",
+    );
+  });
+
+  it("accepts a valid Qoder API base URL", () => {
+    process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-test";
+    process.env.QODER_API_BASE = "https://openapi.qoder.sh";
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 
   describe("GetProviderConfigIssues", () => {

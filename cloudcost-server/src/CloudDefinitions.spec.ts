@@ -3,6 +3,8 @@ import {
   cost,
   deepseekBalances,
   moonshotAIBalances,
+  qoderQuotaUsage,
+  qoderTokenBalances,
   zaiBalances,
   jevBalances,
 } from "./CloudDefinitions";
@@ -91,6 +93,22 @@ describe("CloudDefinitions", () => {
   describe("jevBalances", () => {
     it("should declare USD as unknown until the first fetch", () => {
       expect(jevBalances).toStrictEqual({ USD: undefined });
+    });
+  });
+
+  describe("qoderTokenBalances", () => {
+    it("should declare every bucket as unknown until the first fetch", () => {
+      expect(qoderTokenBalances).toStrictEqual({
+        plan: undefined,
+        addon: undefined,
+        dedicated: undefined,
+      });
+    });
+  });
+
+  describe("qoderQuotaUsage", () => {
+    it("should start empty until the first fetch", () => {
+      expect(qoderQuotaUsage).toStrictEqual({});
     });
   });
 });

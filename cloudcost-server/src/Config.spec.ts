@@ -22,6 +22,7 @@ describe("Config", () => {
     delete process.env.COST_ENABLED_AWS;
     delete process.env.COST_ENABLED_GITHUB;
     delete process.env.COST_ENABLED_JEV;
+    delete process.env.COST_ENABLED_QODER;
     delete process.env.GITHUB_ACCOUNT_TYPE;
     delete process.env.GITHUB_ACCOUNT;
     delete process.env.OPENTELEMETRY_COLLECTOR_HTTP_TRACES;
@@ -48,6 +49,7 @@ describe("Config", () => {
       expect(config.COST_ENABLED_MOONSHOTAI).toBe(false);
       expect(config.COST_ENABLED_ZAI).toBe(false);
       expect(config.COST_ENABLED_JEV).toBe(false);
+      expect(config.COST_ENABLED_QODER).toBe(false);
       expect(config.COST_ENABLED_CLOUDFLARE).toBe(false);
       expect(config.COST_ENABLED_GITHUB).toBe(false);
       expect(config.GITHUB_ACCOUNT_TYPE).toBe("organization");
@@ -84,6 +86,7 @@ describe("Config", () => {
         COST_ENABLED_AZURE: true,
         COST_ENABLED_GITHUB: true,
         COST_ENABLED_JEV: true,
+        COST_ENABLED_QODER: true,
         GITHUB_ACCOUNT_TYPE: "user",
         GITHUB_ACCOUNT: "sample-account",
       });
@@ -97,6 +100,7 @@ describe("Config", () => {
       expect(config.COST_ENABLED_AZURE).toBe(true);
       expect(config.COST_ENABLED_GITHUB).toBe(true);
       expect(config.COST_ENABLED_JEV).toBe(true);
+      expect(config.COST_ENABLED_QODER).toBe(true);
       expect(config.GITHUB_ACCOUNT_TYPE).toBe("user");
       expect(config.GITHUB_ACCOUNT).toBe("sample-account");
     });
@@ -109,6 +113,7 @@ describe("Config", () => {
       process.env.COST_FETCH_FAILURE_ALERT_THRESHOLD = "7";
       process.env.COST_ENABLED_AWS = "false";
       process.env.COST_ENABLED_GITHUB = "true";
+      process.env.COST_ENABLED_QODER = "true";
       process.env.GITHUB_ACCOUNT_TYPE = "user";
       process.env.GITHUB_ACCOUNT = "env-account";
 
@@ -120,6 +125,7 @@ describe("Config", () => {
         COST_FETCH_FAILURE_ALERT_THRESHOLD: 2,
         COST_ENABLED_AWS: true,
         COST_ENABLED_GITHUB: false,
+        COST_ENABLED_QODER: false,
         GITHUB_ACCOUNT_TYPE: "organization",
         GITHUB_ACCOUNT: "file-account",
       });
@@ -134,6 +140,7 @@ describe("Config", () => {
       expect(config.COST_FETCH_FAILURE_ALERT_THRESHOLD).toBe(7);
       expect(config.COST_ENABLED_AWS).toBe(false);
       expect(config.COST_ENABLED_GITHUB).toBe(true);
+      expect(config.COST_ENABLED_QODER).toBe(true);
       expect(config.GITHUB_ACCOUNT_TYPE).toBe("user");
       expect(config.GITHUB_ACCOUNT).toBe("env-account");
     });
@@ -315,6 +322,7 @@ describe("Config", () => {
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain("Effective configuration");
       expect(lines[0]).toContain('"COST_ENABLED_AWS":true');
+      expect(lines[0]).toContain('"COST_ENABLED_QODER":false');
       expect(lines[0]).toContain('"NOTIFICATIONS_TOKEN":"[set]"');
       expect(lines[0]).toContain(
         '"OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER":"[set]"',

@@ -5,6 +5,7 @@ import { Config, DEFAULT_COST_FETCH_CRON } from "./Config";
 import { CostCollectorFetch, CostCollectorInit } from "./CostCollector";
 import { MetricsInit } from "./Metrics";
 import {
+  NotificationCheckAITokenUsage,
   NotificationCheckBudget,
   NotificationCheckFetchFailures,
   NotificationCheckLLMBalances,
@@ -61,6 +62,7 @@ const STARTUP_ONLY_SETTINGS: (keyof Config)[] = [
   "COST_ENABLED_MOONSHOTAI",
   "COST_ENABLED_ZAI",
   "COST_ENABLED_JEV",
+  "COST_ENABLED_QODER",
   "OTEL_BY_CLOUD",
   "OPENTELEMETRY_COLLECTOR_HTTP_TRACES",
   "OPENTELEMETRY_COLLECTOR_HTTP_METRICS",
@@ -94,6 +96,7 @@ async function RunFetchCycle(): Promise<void> {
     await NotificationCheckThreshold();
     await NotificationCheckBudget();
     await NotificationCheckLLMBalances();
+    await NotificationCheckAITokenUsage();
     await NotificationCheckFetchFailures();
   } catch (err) {
     logger.error("Unexpected error in cost fetch cycle", err);
