@@ -4,6 +4,7 @@ import { Config } from "./Config";
 import { CostCollectorFetch } from "./CostCollector";
 import { MetricsInit } from "./Metrics";
 import {
+  NotificationCheckAITokenUsage,
   NotificationCheckBudget,
   NotificationCheckFetchFailures,
   NotificationCheckLLMBalances,
@@ -58,6 +59,7 @@ jest.mock("./Config", () => {
     COST_ENABLED_MOONSHOTAI: false,
     COST_ENABLED_ZAI: false,
     COST_ENABLED_JEV: false,
+    COST_ENABLED_QODER: false,
     OTEL_BY_CLOUD: true,
     OPENTELEMETRY_COLLECTOR_HTTP_TRACES: "",
     OPENTELEMETRY_COLLECTOR_HTTP_METRICS: "",
@@ -93,11 +95,13 @@ jest.mock("./NotificationService", () => ({
   NotificationCheckThreshold: jest.fn(),
   NotificationCheckBudget: jest.fn(),
   NotificationCheckLLMBalances: jest.fn(),
+  NotificationCheckAITokenUsage: jest.fn(),
   NotificationCheckFetchFailures: jest.fn(),
   NotificationSendSummary: jest.fn(),
   NotificationResetThreshold: jest.fn(),
   NotificationResetBudget: jest.fn(),
   NotificationResetLLMBalances: jest.fn(),
+  NotificationResetAITokenUsage: jest.fn(),
 }));
 
 jest.mock("./ProviderConfigCheck", () => ({
@@ -129,6 +133,7 @@ interface MockConfig {
   COST_ENABLED_MOONSHOTAI: boolean;
   COST_ENABLED_ZAI: boolean;
   COST_ENABLED_JEV: boolean;
+  COST_ENABLED_QODER: boolean;
   OTEL_BY_CLOUD: boolean;
   OPENTELEMETRY_COLLECTOR_HTTP_TRACES: string;
   OPENTELEMETRY_COLLECTOR_HTTP_METRICS: string;
@@ -180,6 +185,7 @@ describe("Start", () => {
     mockConfig.COST_ENABLED_MOONSHOTAI = false;
     mockConfig.COST_ENABLED_ZAI = false;
     mockConfig.COST_ENABLED_JEV = false;
+    mockConfig.COST_ENABLED_QODER = false;
     mockConfig.OTEL_BY_CLOUD = true;
     mockConfig.OPENTELEMETRY_COLLECTOR_HTTP_TRACES = "";
     mockConfig.OPENTELEMETRY_COLLECTOR_HTTP_METRICS = "";
@@ -199,6 +205,7 @@ describe("Start", () => {
     jest.mocked(NotificationCheckThreshold).mockResolvedValue(undefined);
     jest.mocked(NotificationCheckBudget).mockResolvedValue(undefined);
     jest.mocked(NotificationCheckLLMBalances).mockResolvedValue(undefined);
+    jest.mocked(NotificationCheckAITokenUsage).mockResolvedValue(undefined);
     jest.mocked(NotificationCheckFetchFailures).mockResolvedValue(undefined);
   });
 
@@ -223,6 +230,7 @@ describe("Start", () => {
     await Start();
 
     expect(NotificationCheckLLMBalances).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckAITokenUsage).toHaveBeenCalledTimes(1);
     expect(NotificationCheckFetchFailures).toHaveBeenCalledTimes(1);
     expect(NotificationCheckBudget).toHaveBeenCalledTimes(1);
     expect(NotificationCheckThreshold).toHaveBeenCalledTimes(1);
@@ -235,12 +243,16 @@ describe("Start", () => {
     const llmOrder = jest.mocked(
       NotificationCheckLLMBalances,
     ).mock.invocationCallOrder[0];
+    const aiTokenOrder = jest.mocked(
+      NotificationCheckAITokenUsage,
+    ).mock.invocationCallOrder[0];
     const fetchFailuresOrder = jest.mocked(
       NotificationCheckFetchFailures,
     ).mock.invocationCallOrder[0];
     expect(thresholdOrder).toBeLessThan(budgetOrder);
     expect(budgetOrder).toBeLessThan(llmOrder);
-    expect(llmOrder).toBeLessThan(fetchFailuresOrder);
+    expect(llmOrder).toBeLessThan(aiTokenOrder);
+    expect(aiTokenOrder).toBeLessThan(fetchFailuresOrder);
 
     const fetchCronCallback = jest.mocked(cron.schedule).mock
       .calls[0][1] as () => Promise<void>;
@@ -249,6 +261,7 @@ describe("Start", () => {
     expect(NotificationCheckThreshold).toHaveBeenCalledTimes(2);
     expect(NotificationCheckBudget).toHaveBeenCalledTimes(2);
     expect(NotificationCheckLLMBalances).toHaveBeenCalledTimes(2);
+    expect(NotificationCheckAITokenUsage).toHaveBeenCalledTimes(2);
     expect(NotificationCheckFetchFailures).toHaveBeenCalledTimes(2);
   });
 

@@ -14,6 +14,14 @@ export interface BalanceFetchResult<T> {
   error?: string;
 }
 
+export type AITokenBucket = "plan" | "addon" | "dedicated";
+
+export interface AITokenBalance {
+  provider: string;
+  bucket: AITokenBucket;
+  remaining: number;
+}
+
 // Per-request timeout for provider HTTP calls: a hung connection must not
 // stall the whole fetch cycle.
 export const COST_HTTP_TIMEOUT_MS = 30000;

@@ -2,8 +2,8 @@ import { StandardMeter } from "@devopsplaybook.io/otel-utils";
 import { Config } from "./Config";
 import {
   cost,
-  githubTokenBalance,
   jevBalances,
+  qoderTokenBalances,
   zaiBalances,
 } from "./CloudDefinitions";
 import { MetricsInit } from "./Metrics";
@@ -35,7 +35,9 @@ describe("Metrics", () => {
     createObservableGauge.mockClear();
     jest.mocked(OTelMeter).mockReturnValue(meter);
     cost.github = { total: 0, services: {} };
-    githubTokenBalance.remaining = undefined;
+    qoderTokenBalances.plan = undefined;
+    qoderTokenBalances.addon = undefined;
+    qoderTokenBalances.dedicated = undefined;
     jevBalances.USD = 0;
     zaiBalances.USD = 0;
   });
@@ -76,24 +78,71 @@ describe("Metrics", () => {
     });
   });
 
-  it("registers an extensible token-balance gauge without inventing a balance", () => {
+  it("registers an extensible AI-token gauge without inventing a balance", () => {
     const config = new Config();
-    config.COST_ENABLED_GITHUB = true;
+    config.COST_ENABLED_QODER = true;
 
     MetricsInit(config);
 
     expect(createObservableGauge).toHaveBeenCalledWith(
-      "ai.balance.token",
+      "ai.balance.ai-tokens",
       expect.any(Function),
-      "Remaining raw AI tokens by provider",
+      "Remaining AI tokens/credits by provider and bucket",
     );
-    expect(collect("ai.balance.token")).toEqual([]);
+    expect(collect("ai.balance.ai-tokens")).toEqual([]);
 
-    githubTokenBalance.remaining = 123;
-    expect(collect("ai.balance.token")).toEqual([
-      { value: 123, attributes: { provider: "github" } },
-      { value: 123, attributes: { provider: "total" } },
+    qoderTokenBalances.plan = 0;
+    qoderTokenBalances.addon = 143;
+    expect(collect("ai.balance.ai-tokens")).toEqual([
+      { value: 0, attributes: { provider: "qoder", bucket: "plan" } },
+      { value: 143, attributes: { provider: "qoder", bucket: "addon" } },
     ]);
+  });
+
+  it("reports zero and omits unknown AI-token buckets without a total point", () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+    qoderTokenBalances.plan = 0;
+    qoderTokenBalances.addon = undefined;
+    qoderTokenBalances.dedicated = 1000;
+
+    MetricsInit(config);
+
+    const points = collect("ai.balance.ai-tokens");
+    expect(points).toEqual([
+      { value: 0, attributes: { provider: "qoder", bucket: "plan" } },
+      { value: 1000, attributes: { provider: "qoder", bucket: "dedicated" } },
+    ]);
+    expect(
+      points.some((point) => point.attributes?.provider === "total"),
+    ).toBe(false);
+  });
+
+  it("does not register the AI-token gauge or a currency gauge for Qoder when disabled", () => {
+    MetricsInit(new Config());
+
+    expect(callbacks.has("ai.balance.ai-tokens")).toBe(false);
+  });
+
+  it("does not register the AI-token gauge for a disabled Qoder config", () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = false;
+    qoderTokenBalances.addon = 143;
+
+    MetricsInit(config);
+
+    expect(callbacks.has("ai.balance.ai-tokens")).toBe(false);
+  });
+
+  it("registers no USD or CNY gauge for Qoder", () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+    qoderTokenBalances.addon = 143;
+
+    MetricsInit(config);
+
+    expect(callbacks.has("ai.balance.usd")).toBe(false);
+    expect(callbacks.has("ai.balance.cny")).toBe(false);
   });
 
   it("does not register GitHub-specific gauges when disabled", () => {
@@ -102,7 +151,6 @@ describe("Metrics", () => {
     expect(callbacks.has("cloud.cost.service.month-to-date.github")).toBe(
       false,
     );
-    expect(callbacks.has("ai.balance.token")).toBe(false);
   });
 
   it("reports Jev credit in the USD gauge and sums it into the total", () => {

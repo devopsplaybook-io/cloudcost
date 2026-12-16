@@ -1,6 +1,6 @@
 # CloudCost
 
-CloudCost is a server-only service that periodically fetches month-to-date cloud spending from Alibaba Cloud, AWS, Azure, Google Cloud, Cloudflare, and GitHub, and exposes the data as OpenTelemetry metrics. It also tracks the remaining account credit of the DeepSeek, Moonshot AI, Z.AI, and Jev LLM APIs. It is designed to give a unified view of multi-cloud costs through any OTel-compatible observability stack.
+CloudCost is a server-only service that periodically fetches month-to-date cloud spending from Alibaba Cloud, AWS, Azure, Google Cloud, Cloudflare, and GitHub, and exposes the data as OpenTelemetry metrics. It also tracks the remaining account credit of the DeepSeek, Moonshot AI, Z.AI, and Jev LLM APIs, plus the remaining Qoder AI-token/credit balance on a dedicated provider-extensible AI-token metric. It is designed to give a unified view of multi-cloud costs through any OTel-compatible observability stack.
 
 # Philosophy
 
@@ -28,6 +28,8 @@ docker run --name cloudcost \
   -e GITHUB_ACCOUNT_TYPE=organization \
   -e GITHUB_ACCOUNT=your-org \
   -e GITHUB_TOKEN=your-token \
+  -e COST_ENABLED_QODER=true \
+  -e QODER_PERSONAL_ACCESS_TOKEN=your-qoder-personal-access-token \
   -e OPENTELEMETRY_COLLECTOR_HTTP_METRICS=http://otel-collector:4318/v1/metrics \
   -d cloudcost
 ```
@@ -179,6 +181,7 @@ All cost figures are month-to-date and expressed in USD, using the current UTC c
 | `COST_ENABLED_MOONSHOTAI`   | Enable Moonshot AI cost tracking   | `false` |
 | `COST_ENABLED_ZAI`          | Enable Z.AI credit tracking        | `false` |
 | `COST_ENABLED_JEV`          | Enable Jev credit tracking         | `false` |
+| `COST_ENABLED_QODER`        | Enable Qoder AI-token tracking     | `false` |
 | `COST_ENABLED_GITHUB`       | Enable GitHub billing usage   | `false` |
 
 ### AWS
@@ -273,6 +276,23 @@ A non-OpenRouter key, an error response (e.g. a key without account access) or a
 | ------------- | ------------------------------------------------------------------------------------------------------------------- | ------- |
 | `JEV_API_KEY` | OpenRouter key (`sk-or-v1-...`) for the account that pays for Jev inference — management key or inference key with a credit limit |         |
 
+### Qoder
+
+Qoder reports its quota in non-currency **credits**, so it is exposed on the dedicated `ai.balance.ai-tokens` metric (with `provider="qoder"` and a `bucket` label) instead of the USD/CNY LLM credit gauges. The fetcher exchanges the personal access token via `POST {base}/api/v1/jobToken/exchange` for a short-lived job token, caches it in memory until shortly before its expiry, and re-exchanges it once if a request returns HTTP 401. Tokens are never logged or persisted. It then reads `GET {base}/api/v2/quota/usage` and reports three bounded buckets:
+
+- `plan` — `userQuota.remaining`
+- `addon` — `addOnQuota.remaining`
+- `dedicated` — the sum of `dedicatedResourcePackages[].remaining`. These are provider-specific packages (for Qoder, Bot-only and expiring credits) and are kept separate so they do not inflate the usable total. Usable balance is `plan + addon`.
+
+Missing or non-finite quota fields are reported as unknown (omitted from the gauge), never as `0`; known zero values are preserved. Errors from the exchange or usage endpoint (including persistent 401) are non-fatal: they are logged without secrets, counted as a failed fetch (feeding the `COST_FETCH_FAILURE_ALERT_THRESHOLD` alert), and keep the last known balance.
+
+| Variable | Description | Default |
+| -------- | ----------- | ------- |
+| `COST_ENABLED_QODER` | Enable Qoder AI-token balance tracking | `false` |
+| `QODER_PERSONAL_ACCESS_TOKEN` | Qoder personal access token (`pt-...`); secret, read from the environment only and never logged | |
+| `QODER_MACHINE_ID` | Optional machine identifier sent with the token exchange | |
+| `QODER_API_BASE` | Optional Qoder API base URL (http or https) | `https://openapi.qoder.sh` |
+
 ## Notifications
 
 When configured, CloudCost sends a warning notification through the central [Notifications](https://github.com/devopsplaybook-io/notifications) service when the combined month-to-date cost of all enabled providers reaches a higher threshold multiple (e.g. $10, $20, $30) than at the previous measurement. The first measurement after startup only establishes the baseline and never notifies, so no notification is sent at startup for a threshold that is already exceeded. When `NOTIFICATIONS_API` or `NOTIFICATIONS_TOKEN` is not set, the integration is silently disabled.
@@ -281,9 +301,11 @@ Optionally, a monthly budget can be configured with `COST_BUDGET_MONTHLY_USD` (`
 
 CloudCost also watches the remaining credit of each enabled LLM provider (DeepSeek, Moonshot AI, Z.AI, Jev) in every currency the provider reports at every cost fetch cycle. Low-credit alerts are evaluated per currency in native currency units (no FX conversion): the USD balance of every provider is compared with `COST_LLM_BALANCE_ALERT_USD` and the CNY balance with `COST_LLM_BALANCE_ALERT_CNY` (any other currency uses the USD threshold). USD is the default and primary currency; a provider such as DeepSeek reports both USD and CNY, and each currency is alerted independently. When a provider's credit in a currency drops below that currency's threshold, a `warning` notification is sent (the title states the currency for non-USD balances, e.g. `LLM credit low: deepseek (CNY)`); when the credit is empty, the severity escalates to `error`. Each check is transition-only per provider and currency: the first check after startup only establishes the baseline and never notifies, a notification is sent only when a provider/currency crosses into a low-credit state between two consecutive checks, and a silent recovery re-arms the alert so a later re-crossing notifies again. The notification body states the crossing for the affected provider and lists the remaining credit of all enabled LLM providers per currency (USD and CNY) with totals; a known balance, including an exact `0`, is shown with two decimals (`0.00`), and only an unknown balance is shown as `-`.
 
+CloudCost also tracks AI token/credit balances for enabled AI-token providers (currently Qoder) in credits, not USD/CNY. When a provider reports `isQuotaExceeded=true` or a normalized `totalUsagePercent >= 100`, CloudCost sends a transition-only `error` notification (`AI token quota exceeded: <provider>`) whose body reports the usage percentage and the balance buckets in credits (never a USD/CNY amount). The first check after startup only establishes the baseline, a silent recovery re-arms the alert, and a failed delivery is retried on the next check. Qoder is intentionally excluded from the currency-based LLM low-credit alerts above.
+
 When an enabled provider's fetch keeps failing, CloudCost sends a `warning` notification once the provider has failed `COST_FETCH_FAILURE_ALERT_THRESHOLD` consecutive fetches (default `3`, `0` disables). The notification is transition-only: it fires when the failure streak first reaches the threshold, stays silent while the streak keeps growing, and is re-armed by a successful fetch (or a restart, which resets the in-memory fetch status). The body states the consecutive failure count, the last error message and the time of the last successful fetch (or `never`).
 
-Optionally, CloudCost can also send a regular Markdown summary of all cost metrics for the month (titled `Cloud cost summary — <Month> <Year>`): per-provider month-to-date totals with a grand total, a month-end projection (daily average and projected month-end, plus the monthly budget usage and projected-vs-budget comparison when a budget is configured), the per-service breakdown for each provider, and the remaining LLM account credits. To make the data trustworthy at a glance, each provider row states how fresh its numbers are (`$X.XX — data as of YYYY-MM-DD HH:mm UTC`, or `no successful fetch yet`) and is annotated with `(last fetch failed)` and/or `(stale)` when the last fetch attempt failed or the data is older than 24 hours; LLM provider rows carry the same failure annotations; and a `Configuration issues` section at the top lists every enabled provider that is missing required configuration or has invalid configuration (evaluated with the same rules as the startup report). The summary is sent with `info` severity at the configured cron schedule (evaluated in UTC) and always reports the latest known metrics. A failed summary send is retried once (2 attempts total, bounded) before giving up until the next schedule. When the variable is unset or empty, no summary is sent.
+Optionally, CloudCost can also send a regular Markdown summary of all cost metrics for the month (titled `Cloud cost summary — <Month> <Year>`): per-provider month-to-date totals with a grand total, a month-end projection (daily average and projected month-end, plus the monthly budget usage and projected-vs-budget comparison when a budget is configured), the per-service breakdown for each provider, the remaining LLM account credits, and the AI token balances per provider and bucket (in credits). To make the data trustworthy at a glance, each provider row states how fresh its numbers are (`$X.XX — data as of YYYY-MM-DD HH:mm UTC`, or `no successful fetch yet`) and is annotated with `(last fetch failed)` and/or `(stale)` when the last fetch attempt failed or the data is older than 24 hours; LLM provider rows and AI token provider rows carry the same failure annotations; and a `Configuration issues` section at the top lists every enabled provider that is missing required configuration or has invalid configuration (evaluated with the same rules as the startup report). The summary is sent with `info` severity at the configured cron schedule (evaluated in UTC) and always reports the latest known metrics. A failed summary send is retried once (2 attempts total, bounded) before giving up until the next schedule. When the variable is unset or empty, no summary is sent.
 
 | Variable                      | Description                                                         | Default |
 | ----------------------------- | ------------------------------------------------------------------- | ------- |
@@ -328,12 +350,14 @@ OPENTELEMETRY_COLLECTOR_HTTP_LOGS=http://otel-light:8080/v1/logs
 | `cloud.cost.service.month-to-date.github` | GitHub's month-to-date billing breakdown by product and SKU (when `OTEL_BY_CLOUD=true`) | `cloud`, `service` |
 | `ai.balance.usd`                   | Remaining LLM account credit in USD, one data point per LLM provider (DeepSeek, Moonshot AI, Z.AI, Jev) plus `total` | `provider`         |
 | `ai.balance.cny`                   | Remaining LLM account credit in CNY, one data point per LLM provider plus `total`                        | `provider`         |
-| `ai.balance.token`                 | Remaining raw AI tokens by provider plus `total`, when a provider exposes a verified remaining-token balance | `provider`         |
+| `ai.balance.ai-tokens`             | Remaining AI tokens/credits by provider and bucket (currently Qoder: `plan`, `addon`, `dedicated`)     | `provider`, `bucket` |
 
 The consolidated LLM credit metrics are reported per currency. Each gauge carries one data point per enabled LLM provider whose balance in that currency is known, plus a `total` data point summing them. A zero balance is reported as `0` so a depleted account stays visible; before the first successful fetch (and after a failed fetch, where the last known balance is kept) the balance is reported from the latest known data. A currency where no provider reports a value emits no data point at all. The `provider` label takes the values `deepseek`, `moonshotai`, `zai`, `jev`, and `total`.
 
+`ai.balance.ai-tokens` is the provider-extensible metric for non-currency AI tokens/credits (it replaces the previous unused `ai.balance.token` gauge, which never emitted a data point). Each enabled provider reports one data point per known bucket, including a known `0`, and unknown buckets emit nothing; there is no `total` data point because the `dedicated` bucket holds provider-specific expiring credits (for Qoder, Bot-only packages) kept separate from the usable `plan + addon` balance. The `provider` label is `qoder` today and `bucket` takes the values `plan`, `addon`, `dedicated`. Qoder reports credits and is not included in `ai.balance.usd` or `ai.balance.cny`.
+
 The `cloud` label takes the values `aws`, `azure`, `alibabacloud`, `googlecloud`, `cloudflare`, `github`, and `total` (for the combined total across all enabled cost providers).
 
-GitHub is included in the `cloud.cost.month-to-date` provider and overall totals and notification summaries. GitHub's published Copilot endpoints report usage and AI-credit consumption, not a remaining raw-token balance; accordingly, `ai.balance.token` does not report a GitHub value unless a future API provides a verified remaining-token quantity.
+GitHub is included in the `cloud.cost.month-to-date` provider and overall totals and notification summaries. GitHub's published Copilot endpoints report usage and AI-credit consumption, not a remaining raw-token balance; accordingly, no remaining-token balance is reported for GitHub unless a future API provides a verified quantity.
 
-Which gauges exist is decided at startup: the per-cloud service gauges (`cloud.cost.service.month-to-date.<cloud>`) and the per-currency LLM credit gauges (`ai.balance.<currency>`) are only registered for the providers and currencies enabled at startup. Value updates are always live, but a hot configuration change that enables an additional provider or currency requires a restart before its provider-specific gauge series appears; the consolidated metrics adapt on the next export cycle.
+Which gauges exist is decided at startup: the per-cloud service gauges (`cloud.cost.service.month-to-date.<cloud>`), the per-currency LLM credit gauges (`ai.balance.<currency>`) and `ai.balance.ai-tokens` are only registered for the providers and currencies enabled at startup. Value updates are always live, but a hot configuration change that enables an additional provider or currency requires a restart before its provider-specific gauge series appears; the consolidated metrics adapt on the next export cycle.

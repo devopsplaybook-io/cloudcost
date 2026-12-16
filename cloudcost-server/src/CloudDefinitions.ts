@@ -5,6 +5,7 @@ import { AzureGetMonthCurrent } from "./cloud/AzureCost";
 import { GoogleCloudGetMonthCurrent } from "./cloud/GoogleCloudCost";
 import { CloudflareGetMonthCurrent } from "./cloud/CloudflareCost";
 import { GitHubGetMonthCurrent } from "./cloud/GitHubCost";
+import { AITokenBucket } from "./cloud/CostBreakdownInterface";
 import { Config } from "./Config";
 
 export interface CloudCost {
@@ -78,6 +79,17 @@ export const jevBalances: Record<string, number | undefined> = {
   USD: undefined,
 };
 
+export const qoderTokenBalances: Record<AITokenBucket, number | undefined> = {
+  plan: undefined,
+  addon: undefined,
+  dedicated: undefined,
+};
+
+export const qoderQuotaUsage: {
+  totalUsagePercent?: number;
+  isQuotaExceeded?: boolean;
+} = {};
+
 export const cost: Record<string, CloudCost> = {
   aws: { total: 0, services: {} },
   azure: { total: 0, services: {} },
@@ -85,10 +97,4 @@ export const cost: Record<string, CloudCost> = {
   googlecloud: { total: 0, services: {} },
   cloudflare: { total: 0, services: {} },
   github: { total: 0, services: {} },
-};
-
-// GitHub currently has no documented API for a remaining raw-token balance.
-// Keep the source extensible without substituting Copilot usage for a balance.
-export const githubTokenBalance: { remaining: number | undefined } = {
-  remaining: undefined,
 };

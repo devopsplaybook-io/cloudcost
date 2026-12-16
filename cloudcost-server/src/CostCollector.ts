@@ -5,12 +5,15 @@ import {
   cost,
   deepseekBalances,
   moonshotAIBalances,
+  qoderQuotaUsage,
+  qoderTokenBalances,
   zaiBalances,
   jevBalances,
 } from "./CloudDefinitions";
 import { DeepSeekGetBalance } from "./cloud/DeepSeekCost";
 import { JevGetBalance } from "./cloud/JevCost";
 import { MoonshotAIGetBalance } from "./cloud/MoonshotAICost";
+import { QoderGetBalance } from "./cloud/QoderCost";
 import { ZAIGetBalance } from "./cloud/ZAICost";
 import { RecordFetchFailure, RecordFetchSuccess } from "./FetchStatus";
 import { OTelLogger, OTelTracer } from "./OTelContext";
@@ -177,6 +180,41 @@ export async function CostCollectorFetch(): Promise<void> {
   } else {
     logger.info(
       "Jev balance fetching disabled (COST_ENABLED_JEV=false)",
+      span,
+    );
+  }
+
+  if (config.COST_ENABLED_QODER) {
+    outcomes.set("qoder", false);
+    tasks.push(
+      QoderGetBalance(span)
+        .then((result) => {
+          if (result.error) {
+            outcomes.set("qoder", false);
+            RecordFetchFailure("qoder", new Date(), result.error);
+            logger.warn(`Error fetching Qoder balance: ${result.error}`, span);
+            return;
+          }
+          outcomes.set("qoder", true);
+          RecordFetchSuccess("qoder", new Date());
+          qoderTokenBalances.plan = undefined;
+          qoderTokenBalances.addon = undefined;
+          qoderTokenBalances.dedicated = undefined;
+          for (const b of result.balances) {
+            qoderTokenBalances[b.bucket] = b.remaining;
+          }
+          qoderQuotaUsage.totalUsagePercent =
+            result.usage?.totalUsagePercent;
+          qoderQuotaUsage.isQuotaExceeded = result.usage?.isQuotaExceeded;
+        })
+        .catch((err) => {
+          RecordFetchFailure("qoder", new Date(), (err as Error).message);
+          logger.error("Error fetching Qoder balance", err, span);
+        }),
+    );
+  } else {
+    logger.info(
+      "Qoder balance fetching disabled (COST_ENABLED_QODER=false)",
       span,
     );
   }

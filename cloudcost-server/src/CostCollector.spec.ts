@@ -5,6 +5,8 @@ import {
   deepseekBalances,
   jevBalances,
   moonshotAIBalances,
+  qoderQuotaUsage,
+  qoderTokenBalances,
   zaiBalances,
 } from "./CloudDefinitions";
 import { Config } from "./Config";
@@ -22,6 +24,7 @@ import { GitHubGetMonthCurrent } from "./cloud/GitHubCost";
 import { GoogleCloudGetMonthCurrent } from "./cloud/GoogleCloudCost";
 import { JevGetBalance } from "./cloud/JevCost";
 import { MoonshotAIGetBalance } from "./cloud/MoonshotAICost";
+import { QoderGetBalance } from "./cloud/QoderCost";
 import { ZAIGetBalance } from "./cloud/ZAICost";
 import { OTelTracer } from "./OTelContext";
 
@@ -41,6 +44,7 @@ jest.mock("./cloud/GoogleCloudCost", () => ({
 jest.mock("./cloud/MoonshotAICost", () => ({ MoonshotAIGetBalance: jest.fn() }));
 jest.mock("./cloud/ZAICost", () => ({ ZAIGetBalance: jest.fn() }));
 jest.mock("./cloud/JevCost", () => ({ JevGetBalance: jest.fn() }));
+jest.mock("./cloud/QoderCost", () => ({ QoderGetBalance: jest.fn() }));
 
 jest.mock("./OTelContext", () => {
   const span = {
@@ -81,6 +85,7 @@ describe("CostCollector", () => {
     zai: jest.mocked(ZAIGetBalance),
     jev: jest.mocked(JevGetBalance),
   };
+  const qoderFetcher = jest.mocked(QoderGetBalance);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -93,6 +98,11 @@ describe("CostCollector", () => {
     moonshotAIBalances.USD = undefined;
     zaiBalances.USD = undefined;
     jevBalances.USD = undefined;
+    qoderTokenBalances.plan = undefined;
+    qoderTokenBalances.addon = undefined;
+    qoderTokenBalances.dedicated = undefined;
+    delete qoderQuotaUsage.totalUsagePercent;
+    delete qoderQuotaUsage.isQuotaExceeded;
     for (const fetcher of Object.values(fetchers)) {
       fetcher.mockResolvedValue({ total: 0, services: {} });
     }
@@ -100,6 +110,7 @@ describe("CostCollector", () => {
     llmFetchers.moonshotai.mockResolvedValue([]);
     llmFetchers.zai.mockResolvedValue({ balances: [] });
     llmFetchers.jev.mockResolvedValue({ balances: [] });
+    qoderFetcher.mockResolvedValue({ balances: [] });
   });
 
   it("should fetch enabled providers in parallel", async () => {
@@ -378,5 +389,91 @@ describe("CostCollector", () => {
     for (const fetcher of Object.values(llmFetchers)) {
       expect(fetcher).not.toHaveBeenCalled();
     }
+    expect(qoderFetcher).not.toHaveBeenCalled();
+  });
+
+  it("should record Qoder buckets and usage metadata, resetting stale buckets", async () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+    CostCollectorInit(config);
+    qoderTokenBalances.plan = 5;
+    qoderTokenBalances.addon = 6;
+    qoderTokenBalances.dedicated = 7;
+    qoderFetcher.mockResolvedValue({
+      balances: [
+        { provider: "qoder", bucket: "plan", remaining: 0 },
+        { provider: "qoder", bucket: "addon", remaining: 143 },
+      ],
+      usage: { totalUsagePercent: 88, isQuotaExceeded: false },
+    });
+
+    await CostCollectorFetch();
+
+    expect(qoderTokenBalances).toEqual({
+      plan: 0,
+      addon: 143,
+      dedicated: undefined,
+    });
+    expect(qoderQuotaUsage).toEqual({
+      totalUsagePercent: 88,
+      isQuotaExceeded: false,
+    });
+    expect(GetProviderFetchStatus("qoder")).toMatchObject({
+      lastAttemptSuccess: true,
+      consecutiveFailures: 0,
+    });
+  });
+
+  it("should record a Qoder business error as a failed fetch and keep the last state", async () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+    CostCollectorInit(config);
+    qoderTokenBalances.plan = 0;
+    qoderTokenBalances.addon = 143;
+    qoderQuotaUsage.totalUsagePercent = 88;
+    qoderQuotaUsage.isQuotaExceeded = false;
+    qoderFetcher.mockResolvedValue({
+      balances: [],
+      error: "Qoder token exchange failed: HTTP 401",
+    });
+
+    await CostCollectorFetch();
+
+    expect(qoderTokenBalances).toEqual({
+      plan: 0,
+      addon: 143,
+      dedicated: undefined,
+    });
+    expect(qoderQuotaUsage).toEqual({
+      totalUsagePercent: 88,
+      isQuotaExceeded: false,
+    });
+    expect(GetProviderFetchStatus("qoder")).toMatchObject({
+      lastAttemptSuccess: false,
+      lastError: "Qoder token exchange failed: HTTP 401",
+      consecutiveFailures: 1,
+    });
+    expect(span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.OK });
+    expect(span.setAttribute).toHaveBeenCalledWith(
+      "providers.failed.names",
+      "qoder",
+    );
+  });
+
+  it("should keep the last Qoder state when the fetch throws", async () => {
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+    CostCollectorInit(config);
+    qoderTokenBalances.addon = 143;
+    qoderFetcher.mockRejectedValue(new Error("timeout"));
+
+    await CostCollectorFetch();
+
+    expect(qoderTokenBalances.addon).toBe(143);
+    expect(GetProviderFetchStatus("qoder")).toMatchObject({
+      lastAttemptSuccess: false,
+      lastError: "timeout",
+      consecutiveFailures: 1,
+    });
   });
 });

@@ -4,10 +4,12 @@ import {
   cost,
   deepseekBalances,
   moonshotAIBalances,
-  githubTokenBalance,
+  qoderQuotaUsage,
+  qoderTokenBalances,
   zaiBalances,
   jevBalances,
 } from "./CloudDefinitions";
+import { AITokenBucket } from "./cloud/CostBreakdownInterface";
 import { OTelMeter } from "./OTelContext";
 
 // LLM providers reporting a remaining account credit, keyed by currency.
@@ -38,15 +40,17 @@ export const LLM_BALANCE_SOURCES: {
   },
 ];
 
-export const TOKEN_BALANCE_SOURCES: {
+export const AI_TOKEN_BALANCE_SOURCES: {
   provider: string;
   configFlag: keyof Config;
-  getBalance: () => number | undefined;
+  buckets: Record<AITokenBucket, number | undefined>;
+  usage?: { totalUsagePercent?: number; isQuotaExceeded?: boolean };
 }[] = [
   {
-    provider: "github",
-    configFlag: "COST_ENABLED_GITHUB",
-    getBalance: () => githubTokenBalance.remaining,
+    provider: "qoder",
+    configFlag: "COST_ENABLED_QODER",
+    buckets: qoderTokenBalances,
+    usage: qoderQuotaUsage,
   },
 ];
 
@@ -69,28 +73,25 @@ export function MetricsInit(config: Config): void {
     "Current Month Cloud Cost",
   );
 
-  if (TOKEN_BALANCE_SOURCES.some((source) => config[source.configFlag])) {
+  if (AI_TOKEN_BALANCE_SOURCES.some((source) => config[source.configFlag])) {
     OTelMeter().createObservableGauge(
-      "ai.balance.token",
+      "ai.balance.ai-tokens",
       (observableResult) => {
-        let total = 0;
-        let hasBalance = false;
-        for (const source of TOKEN_BALANCE_SOURCES) {
+        for (const source of AI_TOKEN_BALANCE_SOURCES) {
           if (!config[source.configFlag]) {
             continue;
           }
-          const value = source.getBalance();
-          if (value !== undefined && Number.isFinite(value) && value >= 0) {
-            observableResult.observe(value, { provider: source.provider });
-            total += value;
-            hasBalance = true;
+          for (const [bucket, value] of Object.entries(source.buckets)) {
+            if (value !== undefined && Number.isFinite(value) && value >= 0) {
+              observableResult.observe(parseFloat(value.toFixed(2)), {
+                provider: source.provider,
+                bucket,
+              });
+            }
           }
         }
-        if (hasBalance) {
-          observableResult.observe(total, { provider: "total" });
-        }
       },
-      "Remaining raw AI tokens by provider",
+      "Remaining AI tokens/credits by provider and bucket",
     );
   }
 

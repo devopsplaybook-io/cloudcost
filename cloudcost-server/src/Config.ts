@@ -23,6 +23,7 @@ export class Config implements ConfigOTelInterface {
   public COST_ENABLED_MOONSHOTAI = false;
   public COST_ENABLED_ZAI = false;
   public COST_ENABLED_JEV = false;
+  public COST_ENABLED_QODER = false;
   public COST_ENABLED_CLOUDFLARE = false;
   public COST_ENABLED_GITHUB = false;
   public GITHUB_ACCOUNT_TYPE: "organization" | "user" = "organization";
@@ -115,6 +116,7 @@ export class Config implements ConfigOTelInterface {
     setIfSet("COST_ENABLED_MOONSHOTAI");
     setIfSet("COST_ENABLED_ZAI");
     setIfSet("COST_ENABLED_JEV");
+    setIfSet("COST_ENABLED_QODER");
     setIfSet("COST_ENABLED_CLOUDFLARE");
     setIfSet("COST_ENABLED_GITHUB");
     setIfSet("GITHUB_ACCOUNT_TYPE");
@@ -159,6 +161,7 @@ export class Config implements ConfigOTelInterface {
       COST_ENABLED_MOONSHOTAI: this.COST_ENABLED_MOONSHOTAI,
       COST_ENABLED_ZAI: this.COST_ENABLED_ZAI,
       COST_ENABLED_JEV: this.COST_ENABLED_JEV,
+      COST_ENABLED_QODER: this.COST_ENABLED_QODER,
       GITHUB_ACCOUNT_TYPE: this.GITHUB_ACCOUNT_TYPE,
       GITHUB_ACCOUNT: this.GITHUB_ACCOUNT,
       OTEL_BY_CLOUD: this.OTEL_BY_CLOUD,

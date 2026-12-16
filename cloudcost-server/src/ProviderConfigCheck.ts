@@ -103,6 +103,28 @@ const PROVIDER_CHECKS: {
       ];
     },
   },
+  {
+    label: "Qoder",
+    configFlag: "COST_ENABLED_QODER",
+    missing: () => missingEnvKeys(["QODER_PERSONAL_ACCESS_TOKEN"]),
+    invalid: () => {
+      const apiBase = (process.env.QODER_API_BASE || "").trim();
+      if (!apiBase) {
+        return [];
+      }
+      try {
+        const url = new URL(apiBase);
+        if (url.protocol === "http:" || url.protocol === "https:") {
+          return [];
+        }
+      } catch {
+        // fall through to the invalid configuration message
+      }
+      return [
+        `QODER_API_BASE must be a valid http or https URL (got '${apiBase}')`,
+      ];
+    },
+  },
 ];
 
 export interface ProviderConfigIssue {
