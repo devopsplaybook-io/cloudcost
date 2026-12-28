@@ -18,19 +18,19 @@
   "dependencies": {
     "@alicloud/bssopenapi20171214": "^4.1.1",
     "@alicloud/openapi-client": "^0.4.15",
-    "@aws-sdk/client-cost-explorer": "^3.1189.0",
-    "@azure/arm-costmanagement": "^1.0.0",
+    "@aws-sdk/client-cost-explorer": "^3.1197.0",
+    "@azure/arm-costmanagement": "^1.1.0",
     "@azure/identity": "^4.14.1",
-    "@devopsplaybook.io/common-utils": "^2.24.0",
+    "@devopsplaybook.io/common-utils": "^2.24.2",
     "@devopsplaybook.io/otel-utils": "^1.22.0",
-    "@google-cloud/bigquery": "^9.7.1",
+    "@google-cloud/bigquery": "^9.7.2",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "axios": "^1.22.0",
     "debug": "^4.4.3",
     "dotenv": "^18.0.10",
     "fs-extra": "^11.4.1",
-    "node-cron": "^4.6.0"
+    "node-cron": "^4.6.2"
   },
   "devDependencies": {
     "@azure/core-rest-pipeline": "^1.25.1",
