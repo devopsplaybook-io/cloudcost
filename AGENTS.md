@@ -184,7 +184,7 @@ Multi-stage Dockerfile:
 - Runs as the non-root `node` user (`USER node`)
 - Entry point: `dist/App.js`
 - The server declares `engines.node >= 24.0.0`
-- CI reuses pinned `devopsplaybook-io/common-utils` workflows at commit `67516ebd64bb3d4fcc5117941675254ba44aa9b9` (bump deliberately together)
+- CI reuses pinned `devopsplaybook-io/common-utils` workflows at commit `ba0cf4cc9ad025b3e00164ae78f86c41f2774f7d` (bump deliberately together)
 
 ## Important Notes
 

@@ -20,13 +20,16 @@ const MAX_PAGES = 20;
 const AZURE_MANAGEMENT_SCOPE = "https://management.azure.com/.default";
 
 type UsageParameters = Parameters<CostManagementClient["query"]["usage"]>[1];
-type UsageResult = Awaited<
-  ReturnType<CostManagementClient["query"]["usage"]>
+// 1.1.0 types a 204 (no content) response as `void` instead of `undefined`, and
+// `NonNullable` does not strip `void` from a union, so narrow explicitly here.
+type UsageResult = Exclude<
+  Awaited<ReturnType<CostManagementClient["query"]["usage"]>>,
+  void
 >;
 
 interface UsagePage {
-  columns: NonNullable<NonNullable<UsageResult>["columns"]>;
-  rows: NonNullable<NonNullable<UsageResult>["rows"]>;
+  columns: NonNullable<UsageResult["columns"]>;
+  rows: NonNullable<UsageResult["rows"]>;
 }
 
 /**
