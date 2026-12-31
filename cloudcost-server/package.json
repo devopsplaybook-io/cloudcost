@@ -1,6 +1,6 @@
 {
   "name": "cloudcost-server",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "author": "",
   "license": "MIT",
   "engines": {
@@ -18,30 +18,30 @@
   "dependencies": {
     "@alicloud/bssopenapi20171214": "^4.1.1",
     "@alicloud/openapi-client": "^0.4.15",
-    "@aws-sdk/client-cost-explorer": "^3.1189.0",
-    "@azure/arm-costmanagement": "^1.0.0",
+    "@aws-sdk/client-cost-explorer": "^3.1200.0",
+    "@azure/arm-costmanagement": "^1.1.0",
     "@azure/identity": "^4.14.1",
-    "@devopsplaybook.io/common-utils": "^2.24.0",
-    "@devopsplaybook.io/otel-utils": "^1.22.0",
-    "@google-cloud/bigquery": "^9.7.1",
+    "@devopsplaybook.io/common-utils": "^2.25.0",
+    "@devopsplaybook.io/otel-utils": "^1.22.2",
+    "@google-cloud/bigquery": "^9.7.2",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/sdk-trace": "^3.1.2",
-    "axios": "^1.22.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "axios": "^1.23.0",
     "debug": "^4.4.3",
     "dotenv": "^18.0.10",
     "fs-extra": "^11.4.1",
-    "node-cron": "^4.6.0"
+    "node-cron": "^4.7.0"
   },
   "devDependencies": {
     "@azure/core-rest-pipeline": "^1.25.1",
-    "@swc/core": "^1.16.30",
+    "@swc/core": "^1.16.32",
     "@swc/jest": "^0.2.39",
     "@types/fs-extra": "^11.0.4",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
     "jest": "^30.5.2",
-    "oxlint": "^1.98.0",
-    "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "oxlint": "^1.100.0",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2"
   }
 }
