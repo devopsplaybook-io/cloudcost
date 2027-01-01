@@ -15,7 +15,7 @@ jobs:
     uses: devopsplaybook-io/common-utils/.github/workflows/reusable-pr-verify.yml@ba0cf4cc9ad025b3e00164ae78f86c41f2774f7d
     with:
       node_app_directories: '["cloudcost-server"]'
-      node_version: '24'
+      node_version: '26'
       docker_platforms: "linux/amd64"
       audit_enabled: true
     secrets:
