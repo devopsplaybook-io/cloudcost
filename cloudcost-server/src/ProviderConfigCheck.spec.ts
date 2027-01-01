@@ -216,7 +216,20 @@ describe("ProviderConfigCheck", () => {
     ValidateProviderConfigs(config);
 
     expect(mockLogger.warn).toHaveBeenCalledWith(
-      "Provider Qoder is enabled but has invalid configuration: QODER_API_BASE must be a valid http or https URL (got 'ftp://qoder.example')",
+      "Provider Qoder is enabled but has invalid configuration: QODER_API_BASE must be a valid https URL (got 'ftp://qoder.example')",
+    );
+  });
+
+  it("rejects a non-HTTPS Qoder API base URL", () => {
+    process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-test";
+    process.env.QODER_API_BASE = "http://qoder.example.test";
+    const config = new Config();
+    config.COST_ENABLED_QODER = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Provider Qoder is enabled but has invalid configuration: QODER_API_BASE must be a valid https URL (got 'http://qoder.example.test')",
     );
   });
 

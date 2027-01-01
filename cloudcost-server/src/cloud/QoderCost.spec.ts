@@ -205,6 +205,23 @@ describe("QoderCost", () => {
       );
     });
 
+    it("should reject a non-HTTPS QODER_API_BASE before sending credentials", async () => {
+      process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-secret";
+      process.env.QODER_API_BASE = "http://qoder.example.test";
+
+      await expect(QoderGetBalance(fakeSpan)).rejects.toThrow(
+        "QODER_API_BASE must be a valid https URL (got 'http://qoder.example.test')",
+      );
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+      expect(mockedAxios.get).not.toHaveBeenCalled();
+      expect(mockSpan().setStatus).toHaveBeenCalledWith({
+        code: 2,
+        message:
+          "QODER_API_BASE must be a valid https URL (got 'http://qoder.example.test')",
+      });
+      expect(mockSpan().end).toHaveBeenCalledTimes(1);
+    });
+
     it("should reuse the cached job token across calls", async () => {
       process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-secret";
       mockedAxios.post.mockResolvedValue(mockExchange());
