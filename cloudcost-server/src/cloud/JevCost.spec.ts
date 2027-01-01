@@ -5,21 +5,24 @@ import { JevGetBalance } from "./JevCost";
 
 jest.mock("axios");
 
-jest.mock("../OTelContext", () => ({
-  OTelLogger: () => ({
-    createModuleLogger: () => ({
-      info: jest.fn(),
-      warn: jest.fn(),
-      error: jest.fn(),
-    }),
-  }),
-  OTelTracer: () => ({
-    startSpan: () => ({
-      end: jest.fn(),
-      setStatus: jest.fn(),
-    }),
-  }),
-}));
+jest.mock("../OTelContext", () => {
+  const moduleLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const span = { end: jest.fn(), setStatus: jest.fn() };
+  return {
+    mockLogger: moduleLogger,
+    mockSpan: span,
+    OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
+    OTelTracer: () => ({ startSpan: () => span }),
+  };
+});
+
+function mockSpan(): { end: jest.Mock; setStatus: jest.Mock } {
+  return (
+    jest.requireMock("../OTelContext") as unknown as {
+      mockSpan: { end: jest.Mock; setStatus: jest.Mock };
+    }
+  ).mockSpan;
+}
 
 function httpError(status: number): Error {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
@@ -37,11 +40,19 @@ describe("JevCost", () => {
   });
 
   describe("JevGetBalance", () => {
-    it("should throw when JEV_API_KEY is missing", async () => {
+    it("should throw when JEV_API_KEY is missing and mark the span as errored", async () => {
       await expect(JevGetBalance(fakeSpan)).rejects.toThrow(
         "Missing JEV_API_KEY",
       );
       expect(mockedAxios.get).not.toHaveBeenCalled();
+      expect(mockSpan().setStatus).toHaveBeenCalledWith({
+        code: 2,
+        message: "Missing JEV_API_KEY",
+      });
+      expect(mockSpan().end).toHaveBeenCalledTimes(1);
+      expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSpan().end.mock.invocationCallOrder[0],
+      );
     });
 
     it("should return an error result without calling the API for a non-OpenRouter key", async () => {

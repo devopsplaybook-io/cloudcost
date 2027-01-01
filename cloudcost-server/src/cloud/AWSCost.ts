@@ -67,13 +67,11 @@ export async function AWSGetMonthCurrent(
             rawAmount,
             "AWS UnblendedCost.Amount",
           );
-          if (serviceAmount !== 0) {
-            const parsedAmount = parseFloat(serviceAmount.toFixed(2));
-            services[serviceName] = parseFloat(
-              ((services[serviceName] || 0) + parsedAmount).toFixed(2),
-            );
-            total += parsedAmount;
-          }
+          const parsedAmount = parseFloat(serviceAmount.toFixed(2));
+          services[serviceName] = parseFloat(
+            ((services[serviceName] || 0) + parsedAmount).toFixed(2),
+          );
+          total += parsedAmount;
         }
       }
 
@@ -87,6 +85,10 @@ export async function AWSGetMonthCurrent(
         `AWS Cost Explorer pagination reached the ${MAX_PAGES}-page cap; results may be truncated`,
         span,
       );
+    }
+
+    for (const [service, amount] of Object.entries(services)) {
+      if (amount === 0) delete services[service];
     }
 
     span.end();

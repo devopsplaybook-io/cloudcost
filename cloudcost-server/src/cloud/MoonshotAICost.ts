@@ -22,7 +22,6 @@ export async function MoonshotAIGetBalance(
     const apiKey = process.env.MOONSHOTAI_API_KEY || "";
 
     if (!apiKey) {
-      span.end();
       throw new Error("Missing MOONSHOTAI_API_KEY");
     }
 
@@ -45,21 +44,24 @@ export async function MoonshotAIGetBalance(
     );
 
     const data = response.data;
+    if (data?.data?.available_balance === undefined) {
+      throw new Error(
+        "Moonshot AI balance API returned an invalid payload: missing data.available_balance",
+      );
+    }
     const balances: MoonshotAIBalance[] = [];
 
-    if (data?.data?.available_balance !== undefined) {
-      const balance = ToFiniteNumber(data.data.available_balance);
-      if (balance === undefined) {
-        logger.warn(
-          "Moonshot AI balance is missing or not a finite number; reporting it as unknown",
-          span,
-        );
-      } else {
-        balances.push({
-          currency: "USD",
-          available_balance: parseFloat(balance.toFixed(2)),
-        });
-      }
+    const balance = ToFiniteNumber(data.data.available_balance);
+    if (balance === undefined) {
+      logger.warn(
+        "Moonshot AI balance is missing or not a finite number; reporting it as unknown",
+        span,
+      );
+    } else {
+      balances.push({
+        currency: "USD",
+        available_balance: parseFloat(balance.toFixed(2)),
+      });
     }
 
     span.end();

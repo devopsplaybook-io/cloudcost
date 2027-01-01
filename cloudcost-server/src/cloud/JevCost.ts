@@ -35,7 +35,6 @@ export async function JevGetBalance(
     const apiKey = process.env.JEV_API_KEY || "";
 
     if (!apiKey) {
-      span.end();
       throw new Error("Missing JEV_API_KEY");
     }
 

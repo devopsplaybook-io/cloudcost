@@ -227,6 +227,8 @@ Authentication uses the standard Google Cloud credential chain (environment vari
 | `GOOGLECLOUD_BILLING_TABLE`      | BigQuery table name (e.g. `gcp_billing_export_v1_XXXXXX-XXXXXX-XXXXXX`)  |         |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a service account key JSON file (if not using workload identity) |         |
 
+The project ID, dataset and table identifiers may only contain letters, digits, underscores and dashes; an invalid identifier is reported as invalid configuration at startup and rejected on every fetch.
+
 ### GitHub
 
 GitHub cost is read from the selected account's current-month billing usage report (`GET /organizations/{org}/settings/billing/usage` or `GET /users/{username}/settings/billing/usage`) and grouped by product and SKU. Organization scope covers usage billed to that organization; user scope only covers charges billed to the user's personal account, not Copilot or other usage billed by an organization or enterprise. The organization endpoint requires an organization administrator and access to GitHub's enhanced billing platform. The personal endpoint requires access to the user's billing data. Provide a token authorized to read that account's billing usage.
@@ -339,15 +341,15 @@ OPENTELEMETRY_COLLECTOR_HTTP_LOGS=http://otel-light:8080/v1/logs
 | `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS` | Metrics export interval in seconds          | `600`   |
 | `OPENTELEMETRY_COLLECTOR_AWS`                             | Enable AWS OTel collector                   | `false` |
 | `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER`              | Authorization header for the OTel collector |         |
-| `OTEL_BY_CLOUD`                                           | Emit additional per-cloud service metrics   | `true`  |
+| `OTEL_BY_CLOUD`                                           | Emit per-cloud service metrics (`cloud.cost.service.month-to-date.<cloud>`) instead of the generic `cloud.cost.service.month-to-date` gauge | `true`  |
 
 # Metrics
 
 | Metric name                        | Description                                                                                              | Labels             |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------ |
 | `cloud.cost.month-to-date`         | Month-to-date total cost per cloud (and total)                                                           | `cloud`            |
-| `cloud.cost.service.month-to-date` | Month-to-date cost broken down by service                                                                | `cloud`, `service` |
-| `cloud.cost.service.month-to-date.github` | GitHub's month-to-date billing breakdown by product and SKU (when `OTEL_BY_CLOUD=true`) | `cloud`, `service` |
+| `cloud.cost.service.month-to-date` | Month-to-date cost broken down by service (emitted when `OTEL_BY_CLOUD=false`)                           | `cloud`, `service` |
+| `cloud.cost.service.month-to-date.<cloud>` | Per-cloud month-to-date cost broken down by service (emitted when `OTEL_BY_CLOUD=true`, e.g. `cloud.cost.service.month-to-date.aws`, `cloud.cost.service.month-to-date.github`) | `cloud`, `service` |
 | `ai.balance.usd`                   | Remaining LLM account credit in USD, one data point per LLM provider (DeepSeek, Moonshot AI, Z.AI, Jev) plus `total` | `provider`         |
 | `ai.balance.cny`                   | Remaining LLM account credit in CNY, one data point per LLM provider plus `total`                        | `provider`         |
 | `ai.balance.ai-tokens`             | Remaining AI tokens/credits by provider and bucket (currently Qoder: `plan`, `addon`, `dedicated`)     | `provider`, `bucket` |
@@ -361,3 +363,7 @@ The `cloud` label takes the values `aws`, `azure`, `alibabacloud`, `googlecloud`
 GitHub is included in the `cloud.cost.month-to-date` provider and overall totals and notification summaries. GitHub's published Copilot endpoints report usage and AI-credit consumption, not a remaining raw-token balance; accordingly, no remaining-token balance is reported for GitHub unless a future API provides a verified quantity.
 
 Which gauges exist is decided at startup: the per-cloud service gauges (`cloud.cost.service.month-to-date.<cloud>`), the per-currency LLM credit gauges (`ai.balance.<currency>`) and `ai.balance.ai-tokens` are only registered for the providers and currencies enabled at startup. Value updates are always live, but a hot configuration change that enables an additional provider or currency requires a restart before its provider-specific gauge series appears; the consolidated metrics adapt on the next export cycle.
+
+Migration note: earlier versions emitted both the generic `cloud.cost.service.month-to-date` gauge and the per-cloud `cloud.cost.service.month-to-date.<cloud>` gauges at the same time. They are now mutually exclusive so each value is exported once: with `OTEL_BY_CLOUD=true` (the default) only the per-cloud gauges are emitted; with `OTEL_BY_CLOUD=false` only the generic gauge is emitted. Dashboards or alerts querying the generic name must set `OTEL_BY_CLOUD=false` or switch to the per-cloud names.
+
+`cloud.cost.month-to-date` (including its `total` point) is only observed for a cloud after its first successful fetch; before that a cloud emits no data point and the `total` point is omitted until at least one enabled cloud has succeeded. After a later failed fetch the last-known values stay observed.

@@ -85,6 +85,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function RunStep(
+  name: string,
+  fn: () => Promise<void>,
+): Promise<void> {
+  try {
+    await fn();
+  } catch (err) {
+    logger.error(`Unexpected error in cost fetch cycle step: ${name}`, err);
+  }
+}
+
 async function RunFetchCycle(): Promise<void> {
   if (fetchInProgress) {
     logger.warn("Cost fetch already in progress, skipping this run");
@@ -92,14 +103,12 @@ async function RunFetchCycle(): Promise<void> {
   }
   fetchInProgress = true;
   try {
-    await CostCollectorFetch();
-    await NotificationCheckThreshold();
-    await NotificationCheckBudget();
-    await NotificationCheckLLMBalances();
-    await NotificationCheckAITokenUsage();
-    await NotificationCheckFetchFailures();
-  } catch (err) {
-    logger.error("Unexpected error in cost fetch cycle", err);
+    await RunStep("CostCollectorFetch", CostCollectorFetch);
+    await RunStep("NotificationCheckThreshold", NotificationCheckThreshold);
+    await RunStep("NotificationCheckBudget", NotificationCheckBudget);
+    await RunStep("NotificationCheckLLMBalances", NotificationCheckLLMBalances);
+    await RunStep("NotificationCheckAITokenUsage", NotificationCheckAITokenUsage);
+    await RunStep("NotificationCheckFetchFailures", NotificationCheckFetchFailures);
   } finally {
     fetchInProgress = false;
   }

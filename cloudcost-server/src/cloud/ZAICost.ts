@@ -26,7 +26,6 @@ export async function ZAIGetBalance(
     const apiKey = process.env.ZAI_API_KEY || "";
 
     if (!apiKey) {
-      span.end();
       throw new Error("Missing ZAI_API_KEY");
     }
 

@@ -88,6 +88,38 @@ describe("AWSCost", () => {
     expect(GetCostAndUsageCommand).toHaveBeenCalled();
   });
 
+  it("should omit services whose rounded cost is zero while keeping the total", async () => {
+    sendMock.mockResolvedValueOnce({
+      ResultsByTime: [
+        {
+          Groups: [
+            {
+              Keys: ["Amazon S3"],
+              Metrics: { UnblendedCost: { Amount: "10" } },
+            },
+            {
+              Keys: ["Amazon S3"],
+              Metrics: { UnblendedCost: { Amount: "-10" } },
+            },
+            {
+              Keys: ["Sub-cent"],
+              Metrics: { UnblendedCost: { Amount: "0.001" } },
+            },
+            {
+              Keys: ["Amazon EC2"],
+              Metrics: { UnblendedCost: { Amount: "2.25" } },
+            },
+          ],
+        },
+      ],
+    });
+
+    await expect(AWSGetMonthCurrent(fakeSpan)).resolves.toEqual({
+      total: 2.25,
+      services: { "Amazon EC2": 2.25 },
+    });
+  });
+
   it("should follow NextPageToken and aggregate every page", async () => {
     sendMock
       .mockResolvedValueOnce({

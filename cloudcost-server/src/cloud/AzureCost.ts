@@ -212,14 +212,15 @@ export async function AzureGetMonthCurrent(
           serviceIdx >= 0
             ? String(row[serviceIdx])
             : String(row[1] ?? "unknown_service");
-        if (cost !== 0) {
-          services[serviceName] = parseFloat(
-            ((services[serviceName] || 0) + cost).toFixed(2),
-          );
-          total += cost;
-        }
+        services[serviceName] = parseFloat(
+          ((services[serviceName] || 0) + cost).toFixed(2),
+        );
+        total += cost;
       }
       total = parseFloat(total.toFixed(2));
+    }
+    for (const [service, amount] of Object.entries(services)) {
+      if (amount === 0) delete services[service];
     }
 
     span.end();

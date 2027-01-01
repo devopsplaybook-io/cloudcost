@@ -134,6 +134,9 @@ export async function AlibabaCloudGetMonthCurrent(
         ((services[serviceName] || 0) + serviceCost).toFixed(2),
       );
     });
+    for (const [service, amount] of Object.entries(services)) {
+      if (amount === 0) delete services[service];
+    }
 
     span.end();
     return { total, services };

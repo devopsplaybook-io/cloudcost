@@ -10,6 +10,7 @@ import {
   jevBalances,
 } from "./CloudDefinitions";
 import { AITokenBucket } from "./cloud/CostBreakdownInterface";
+import { GetProviderFetchStatus } from "./FetchStatus";
 import { OTelMeter } from "./OTelContext";
 
 // LLM providers reporting a remaining account credit, keyed by currency.
@@ -59,16 +60,23 @@ export function MetricsInit(config: Config): void {
     "cloud.cost.month-to-date",
     (observableResult) => {
       let total = 0;
+      let hasValue = false;
       for (const cloud of CLOUDS) {
-        if (config[cloud.configFlag]) {
+        if (
+          config[cloud.configFlag] &&
+          GetProviderFetchStatus(cloud.key)?.lastSuccessAt
+        ) {
           const cloudTotal = parseFloat(cost[cloud.key].total.toFixed(2));
           observableResult.observe(cloudTotal, { cloud: cloud.key });
           total += cloudTotal;
+          hasValue = true;
         }
       }
-      observableResult.observe(parseFloat(total.toFixed(2)), {
-        cloud: "total",
-      });
+      if (hasValue) {
+        observableResult.observe(parseFloat(total.toFixed(2)), {
+          cloud: "total",
+        });
+      }
     },
     "Current Month Cloud Cost",
   );
@@ -95,24 +103,26 @@ export function MetricsInit(config: Config): void {
     );
   }
 
-  OTelMeter().createObservableGauge(
-    "cloud.cost.service.month-to-date",
-    (observableResult) => {
-      for (const cloud of CLOUDS) {
-        if (config[cloud.configFlag]) {
-          Object.entries(cost[cloud.key].services).forEach(
-            ([service, amount]) => {
-              observableResult.observe(parseFloat(amount.toFixed(2)), {
-                cloud: cloud.key,
-                service,
-              });
-            },
-          );
+  if (!config.OTEL_BY_CLOUD) {
+    OTelMeter().createObservableGauge(
+      "cloud.cost.service.month-to-date",
+      (observableResult) => {
+        for (const cloud of CLOUDS) {
+          if (config[cloud.configFlag]) {
+            Object.entries(cost[cloud.key].services).forEach(
+              ([service, amount]) => {
+                observableResult.observe(parseFloat(amount.toFixed(2)), {
+                  cloud: cloud.key,
+                  service,
+                });
+              },
+            );
+          }
         }
-      }
-    },
-    "Current Month Cloud Cost by Service",
-  );
+      },
+      "Current Month Cloud Cost by Service",
+    );
+  }
 
   // One consolidated credit metric per currency, with one data point per
   // LLM provider (provider attribute) plus a total, mirroring the

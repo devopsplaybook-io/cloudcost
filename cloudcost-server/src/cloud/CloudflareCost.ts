@@ -55,7 +55,6 @@ export async function CloudflareGetMonthCurrent(
       !accountId && "CLOUDFLARE_ACCOUNT_ID",
     ].filter(Boolean);
     if (missing.length > 0) {
-      span.end();
       throw new Error(
         `Missing Cloudflare configuration: ${missing.join(", ")}`,
       );
@@ -139,6 +138,10 @@ export async function CloudflareGetMonthCurrent(
         totalPages = reportedPages;
       }
       page += 1;
+    }
+
+    for (const [service, amount] of Object.entries(services)) {
+      if (amount === 0) delete services[service];
     }
 
     let total = 0;

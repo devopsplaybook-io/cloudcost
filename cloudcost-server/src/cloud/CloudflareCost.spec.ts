@@ -7,15 +7,12 @@ jest.mock("axios");
 
 jest.mock("../OTelContext", () => {
   const moduleLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const span = { end: jest.fn(), setStatus: jest.fn() };
   return {
     mockLogger: moduleLogger,
+    mockSpan: span,
     OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
-    OTelTracer: () => ({
-      startSpan: () => ({
-        end: jest.fn(),
-        setStatus: jest.fn(),
-      }),
-    }),
+    OTelTracer: () => ({ startSpan: () => span }),
   };
 });
 
@@ -25,6 +22,14 @@ function mockLogger(): { info: jest.Mock; warn: jest.Mock; error: jest.Mock } {
       mockLogger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock };
     }
   ).mockLogger;
+}
+
+function mockSpan(): { end: jest.Mock; setStatus: jest.Mock } {
+  return (
+    jest.requireMock("../OTelContext") as unknown as {
+      mockSpan: { end: jest.Mock; setStatus: jest.Mock };
+    }
+  ).mockSpan;
 }
 
 describe("CloudflareCost", () => {
@@ -37,11 +42,20 @@ describe("CloudflareCost", () => {
     delete process.env.CLOUDFLARE_ACCOUNT_ID;
   });
 
-  it("should throw when the configuration is missing", async () => {
+  it("should throw when the configuration is missing and mark the span as errored", async () => {
     await expect(CloudflareGetMonthCurrent(fakeSpan)).rejects.toThrow(
       "Missing Cloudflare configuration: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID",
     );
     expect(mockedAxios.get).not.toHaveBeenCalled();
+    expect(mockSpan().setStatus).toHaveBeenCalledWith({
+      code: 2,
+      message:
+        "Missing Cloudflare configuration: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID",
+    });
+    expect(mockSpan().end).toHaveBeenCalledTimes(1);
+    expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSpan().end.mock.invocationCallOrder[0],
+    );
   });
 
   it("should name only the missing API token", async () => {
@@ -51,6 +65,14 @@ describe("CloudflareCost", () => {
       "Missing Cloudflare configuration: CLOUDFLARE_API_TOKEN",
     );
     expect(mockedAxios.get).not.toHaveBeenCalled();
+    expect(mockSpan().setStatus).toHaveBeenCalledWith({
+      code: 2,
+      message: "Missing Cloudflare configuration: CLOUDFLARE_API_TOKEN",
+    });
+    expect(mockSpan().end).toHaveBeenCalledTimes(1);
+    expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSpan().end.mock.invocationCallOrder[0],
+    );
   });
 
   it("should name only the missing account id", async () => {
@@ -60,6 +82,14 @@ describe("CloudflareCost", () => {
       "Missing Cloudflare configuration: CLOUDFLARE_ACCOUNT_ID",
     );
     expect(mockedAxios.get).not.toHaveBeenCalled();
+    expect(mockSpan().setStatus).toHaveBeenCalledWith({
+      code: 2,
+      message: "Missing Cloudflare configuration: CLOUDFLARE_ACCOUNT_ID",
+    });
+    expect(mockSpan().end).toHaveBeenCalledTimes(1);
+    expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSpan().end.mock.invocationCallOrder[0],
+    );
   });
 
   it("should aggregate account subscriptions and paginated zone plans", async () => {
@@ -190,6 +220,44 @@ describe("CloudflareCost", () => {
     await expect(CloudflareGetMonthCurrent(fakeSpan)).rejects.toThrow(
       "Invalid Cloudflare zone plan price: expected a finite number",
     );
+  });
+
+  it("should omit services whose rounded cost is zero", async () => {
+    process.env.CLOUDFLARE_API_TOKEN = "test-token";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "account-1";
+    mockedAxios.get
+      .mockResolvedValueOnce({
+        data: {
+          result: [
+            {
+              state: "Active",
+              price: 10,
+              rate_plan: { description: "Workers Paid" },
+            },
+            {
+              state: "Active",
+              price: -10,
+              rate_plan: { description: "Workers Paid" },
+            },
+            {
+              state: "Active",
+              price: 0.001,
+              rate_plan: { description: "Sub-cent" },
+            },
+            {
+              state: "Active",
+              price: 3.25,
+              rate_plan: { description: "R2 Storage" },
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({ data: { result: [] } });
+
+    await expect(CloudflareGetMonthCurrent(fakeSpan)).resolves.toEqual({
+      total: 3.25,
+      services: { "R2 Storage": 3.25 },
+    });
   });
 
   it("should set a request timeout on the subscriptions call", async () => {

@@ -160,6 +160,32 @@ describe("ProviderConfigCheck", () => {
     );
   });
 
+  it("warns about an invalid Google Cloud billing identifier", () => {
+    process.env.GOOGLECLOUD_BILLING_PROJECT_ID = "billing-project";
+    process.env.GOOGLECLOUD_BILLING_DATASET = "billing_dataset";
+    process.env.GOOGLECLOUD_BILLING_TABLE = "usage`; DROP TABLE x; --";
+    const config = new Config();
+    config.COST_ENABLED_GOOGLECLOUD = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Provider GoogleCloud is enabled but has invalid configuration: GOOGLECLOUD_BILLING_TABLE may only contain letters, digits, underscores and dashes (got 'usage`; DROP TABLE x; --')",
+    );
+  });
+
+  it("does not warn about valid Google Cloud billing identifiers", () => {
+    process.env.GOOGLECLOUD_BILLING_PROJECT_ID = "billing-project";
+    process.env.GOOGLECLOUD_BILLING_DATASET = "billing_dataset";
+    process.env.GOOGLECLOUD_BILLING_TABLE = "usage-table";
+    const config = new Config();
+    config.COST_ENABLED_GOOGLECLOUD = true;
+
+    ValidateProviderConfigs(config);
+
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
   it("warns when Qoder is enabled without a personal access token", () => {
     const config = new Config();
     config.COST_ENABLED_QODER = true;
@@ -249,6 +275,24 @@ describe("ProviderConfigCheck", () => {
           missing: [],
           invalid: [
             "JEV_API_KEY must be an OpenRouter key (sk-or-v1-...) to read a remaining credit",
+          ],
+        },
+      ]);
+    });
+
+    it("returns invalid entries for a malformed Google Cloud billing identifier", () => {
+      process.env.GOOGLECLOUD_BILLING_PROJECT_ID = "billing-project";
+      process.env.GOOGLECLOUD_BILLING_DATASET = "billing_dataset";
+      process.env.GOOGLECLOUD_BILLING_TABLE = "usage table";
+      const config = new Config();
+      config.COST_ENABLED_GOOGLECLOUD = true;
+
+      expect(GetProviderConfigIssues(config)).toEqual([
+        {
+          label: "GoogleCloud",
+          missing: [],
+          invalid: [
+            "GOOGLECLOUD_BILLING_TABLE may only contain letters, digits, underscores and dashes (got 'usage table')",
           ],
         },
       ]);

@@ -22,7 +22,6 @@ export async function DeepSeekGetBalance(
     const apiKey = process.env.DEEPSEEK_API_KEY || "";
 
     if (!apiKey) {
-      span.end();
       throw new Error("Missing DEEPSEEK_API_KEY");
     }
 
@@ -45,24 +44,27 @@ export async function DeepSeekGetBalance(
     );
 
     const data = response.data;
+    if (!Array.isArray(data?.balance_infos)) {
+      throw new Error(
+        "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
+      );
+    }
     const balances: DeepSeekBalance[] = [];
 
-    if (data?.balance_infos && Array.isArray(data.balance_infos)) {
-      for (const info of data.balance_infos) {
-        const currency = (info.currency as string) || "USD";
-        const balance = ToFiniteNumber(info.total_balance);
-        if (balance === undefined) {
-          logger.warn(
-            `DeepSeek balance in ${currency} is missing or not a finite number; reporting it as unknown`,
-            span,
-          );
-          continue;
-        }
-        balances.push({
-          currency,
-          total_balance: parseFloat(balance.toFixed(2)),
-        });
+    for (const info of data.balance_infos) {
+      const currency = (info.currency as string) || "USD";
+      const balance = ToFiniteNumber(info.total_balance);
+      if (balance === undefined) {
+        logger.warn(
+          `DeepSeek balance in ${currency} is missing or not a finite number; reporting it as unknown`,
+          span,
+        );
+        continue;
       }
+      balances.push({
+        currency,
+        total_balance: parseFloat(balance.toFixed(2)),
+      });
     }
 
     span.end();
