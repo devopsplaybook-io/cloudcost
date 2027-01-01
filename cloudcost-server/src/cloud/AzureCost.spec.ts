@@ -77,6 +77,9 @@ describe("AzureCost", () => {
   beforeEach(() => {
     jest.useRealTimers();
     jest.clearAllMocks();
+    // clearAllMocks keeps queued once-implementations: the page-cap test stages
+    // more axios pages than the loop consumes, so drop them between tests.
+    jest.mocked(axios.post).mockReset();
     process.env.AZURE_TENANT_ID = "test-tenant";
     process.env.AZURE_CLIENT_ID = "test-client";
     process.env.AZURE_CLIENT_SECRET = "test-secret";
@@ -137,11 +140,16 @@ describe("AzureCost", () => {
       });
       jest.mocked(axios.post).mockResolvedValueOnce({
         data: {
-          columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
-          rows: [
-            [3, "Virtual Machines"],
-            [4, "Networking"],
-          ],
+          id: "/providers/Microsoft.CostManagement/queries/x",
+          name: "query",
+          type: "Microsoft.CostManagement/Query",
+          properties: {
+            columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+            rows: [
+              [3, "Virtual Machines"],
+              [4, "Networking"],
+            ],
+          },
         },
       });
 
@@ -175,7 +183,7 @@ describe("AzureCost", () => {
       usageMock.mockResolvedValueOnce(page(0));
       for (let pageNumber = 1; pageNumber <= 20; pageNumber++) {
         jest.mocked(axios.post).mockResolvedValueOnce({
-          data: page(pageNumber),
+          data: { properties: page(pageNumber) },
         });
       }
 
@@ -190,6 +198,110 @@ describe("AzureCost", () => {
         ),
         expect.anything(),
       );
+    });
+
+    it("should sum rows across a wrapped ARM continuation chain", async () => {
+      usageMock.mockResolvedValueOnce({
+        columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+        rows: [[1.5, "Virtual Machines"]],
+        nextLink: "https://management.azure.com/next-page?$skiptoken=p2",
+      });
+      jest
+        .mocked(axios.post)
+        .mockResolvedValueOnce({
+          data: {
+            properties: {
+              columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+              rows: [[2.25, "Virtual Machines"]],
+              nextLink: "https://management.azure.com/next-page?$skiptoken=p3",
+            },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            properties: {
+              columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+              rows: [[3, "Storage"]],
+            },
+          },
+        });
+
+      await expect(AzureGetMonthCurrent(fakeSpan)).resolves.toEqual({
+        total: 6.75,
+        services: { "Virtual Machines": 3.75, Storage: 3 },
+      });
+
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(axios.post).toHaveBeenNthCalledWith(
+        2,
+        "https://management.azure.com/next-page?$skiptoken=p3",
+        expect.any(Object),
+        expect.any(Object),
+      );
+    });
+
+    it("should still accept a flat continuation response body", async () => {
+      usageMock.mockResolvedValueOnce({
+        columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+        rows: [[1.5, "Virtual Machines"]],
+        nextLink: "https://management.azure.com/next-page?$skiptoken=abc",
+      });
+      jest.mocked(axios.post).mockResolvedValueOnce({
+        data: {
+          columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+          rows: [[3, "Storage"]],
+        },
+      });
+
+      await expect(AzureGetMonthCurrent(fakeSpan)).resolves.toEqual({
+        total: 4.5,
+        services: { "Virtual Machines": 1.5, Storage: 3 },
+      });
+    });
+
+    it("should warn when a continuation page reports a nextLink but yields zero parseable rows", async () => {
+      usageMock.mockResolvedValueOnce({
+        columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+        rows: [[1.5, "Virtual Machines"]],
+        nextLink: "https://management.azure.com/next-page?$skiptoken=p2",
+      });
+      jest
+        .mocked(axios.post)
+        .mockResolvedValueOnce({
+          data: {
+            properties: {
+              nextLink: "https://management.azure.com/next-page?$skiptoken=p3",
+            },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            properties: {
+              columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+              rows: [[2, "Storage"]],
+            },
+          },
+        });
+
+      await expect(AzureGetMonthCurrent(fakeSpan)).resolves.toEqual({
+        total: 3.5,
+        services: { "Virtual Machines": 1.5, Storage: 2 },
+      });
+
+      expect(mockLogger().warn).toHaveBeenCalledWith(
+        expect.stringContaining("reported a nextLink but yielded no rows"),
+        expect.anything(),
+      );
+    });
+
+    it("should tolerate a void (204) first-page response", async () => {
+      usageMock.mockResolvedValueOnce(undefined);
+
+      await expect(AzureGetMonthCurrent(fakeSpan)).resolves.toEqual({
+        total: 0,
+        services: {},
+      });
+      expect(axios.post).not.toHaveBeenCalled();
     });
 
     it("should reject a non-finite cost instead of storing NaN", async () => {
