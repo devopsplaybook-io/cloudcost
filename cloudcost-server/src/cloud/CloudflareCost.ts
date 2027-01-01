@@ -1,12 +1,13 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import axios from "axios";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { WithRetry } from "../Retry";
 import {
   COST_HTTP_TIMEOUT_MS,
   CostBreakdownInterface,
   RequireFiniteAmount,
 } from "./CostBreakdownInterface";
+import { WithFetchSpan } from "./FetchSpan";
 
 const logger = OTelLogger().createModuleLogger("CloudflareCost");
 
@@ -44,115 +45,114 @@ interface Zone {
 export async function CloudflareGetMonthCurrent(
   context: Span,
 ): Promise<CostBreakdownInterface> {
-  const span = OTelTracer().startSpan("CloudflareCostGetMonthCurrent", context);
+  return WithFetchSpan(
+    "CloudflareCostGetMonthCurrent",
+    context,
+    async (span) => {
+      const apiToken = process.env.CLOUDFLARE_API_TOKEN || "";
+      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || "";
 
-  try {
-    const apiToken = process.env.CLOUDFLARE_API_TOKEN || "";
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || "";
-
-    const missing = [
-      !apiToken && "CLOUDFLARE_API_TOKEN",
-      !accountId && "CLOUDFLARE_ACCOUNT_ID",
-    ].filter(Boolean);
-    if (missing.length > 0) {
-      throw new Error(
-        `Missing Cloudflare configuration: ${missing.join(", ")}`,
-      );
-    }
-
-    const headers = {
-      Authorization: `Bearer ${apiToken}`,
-      "Content-Type": "application/json",
-    };
-
-    const services: Record<string, number> = {};
-
-    // Account-level subscriptions (Workers, R2, Stream, etc.)
-    const subResponse = await getWithRetry(
-      `${CLOUDFLARE_API_BASE}/accounts/${accountId}/subscriptions`,
-      { headers, timeout: COST_HTTP_TIMEOUT_MS },
-      span,
-    );
-    const accountSubs: Subscription[] = subResponse.data?.result ?? [];
-    for (const sub of accountSubs) {
-      if (sub.state === "Cancelled" || sub.state === "Expired") continue;
-      const price =
-        sub.price === undefined
-          ? 0
-          : RequireFiniteAmount(sub.price, "Cloudflare subscription price");
-      if (price === 0) continue;
-      const name =
-        sub.rate_plan?.description || sub.rate_plan?.id || "unknown_service";
-      services[name] = parseFloat(((services[name] || 0) + price).toFixed(2));
-    }
-
-    // Zone-level plan subscriptions (Pro, Business, Enterprise per zone);
-    // paginate so accounts with more than one page of zones are not
-    // underreported.
-    let page = 1;
-    let totalPages = 1;
-    let capWarned = false;
-    while (page <= totalPages) {
-      const zonesResponse = await getWithRetry(
-        `${CLOUDFLARE_API_BASE}/zones`,
-        {
-          headers,
-          timeout: COST_HTTP_TIMEOUT_MS,
-          params: {
-            "account.id": accountId,
-            per_page: ZONES_PER_PAGE,
-            page,
-          },
-        },
-        span,
-      );
-      const zones: Zone[] = zonesResponse.data?.result ?? [];
-      for (const zone of zones) {
-        const planName = zone.plan?.name;
-        const planPrice =
-          zone.plan?.price === undefined
-            ? 0
-            : RequireFiniteAmount(
-                zone.plan.price,
-                "Cloudflare zone plan price",
-              );
-        if (!planName || planPrice === 0) continue;
-        const key = `Zone Plan: ${planName}`;
-        services[key] = parseFloat(
-          ((services[key] || 0) + planPrice).toFixed(2),
+      const missing = [
+        !apiToken && "CLOUDFLARE_API_TOKEN",
+        !accountId && "CLOUDFLARE_ACCOUNT_ID",
+      ].filter(Boolean);
+      if (missing.length > 0) {
+        throw new Error(
+          `Missing Cloudflare configuration: ${missing.join(", ")}`,
         );
       }
-      const resultInfo = zonesResponse.data?.result_info;
-      const reportedPages =
-        typeof resultInfo?.total_pages === "number" ? resultInfo.total_pages : 1;
-      if (reportedPages > ZONES_MAX_PAGES) {
-        if (!capWarned) {
-          logger.warn(
-            `Cloudflare zone pagination reached the ${ZONES_MAX_PAGES}-page cap; results may be truncated`,
-            span,
-          );
-          capWarned = true;
-        }
-        totalPages = ZONES_MAX_PAGES;
-      } else {
-        totalPages = reportedPages;
+
+      const headers = {
+        Authorization: `Bearer ${apiToken}`,
+        "Content-Type": "application/json",
+      };
+
+      const services: Record<string, number> = {};
+
+      // Account-level subscriptions (Workers, R2, Stream, etc.)
+      const subResponse = await getWithRetry(
+        `${CLOUDFLARE_API_BASE}/accounts/${accountId}/subscriptions`,
+        { headers, timeout: COST_HTTP_TIMEOUT_MS },
+        span,
+      );
+      const accountSubs: Subscription[] = subResponse.data?.result ?? [];
+      for (const sub of accountSubs) {
+        if (sub.state === "Cancelled" || sub.state === "Expired") continue;
+        const price =
+          sub.price === undefined
+            ? 0
+            : RequireFiniteAmount(sub.price, "Cloudflare subscription price");
+        if (price === 0) continue;
+        const name =
+          sub.rate_plan?.description || sub.rate_plan?.id || "unknown_service";
+        services[name] = parseFloat(((services[name] || 0) + price).toFixed(2));
       }
-      page += 1;
-    }
 
-    for (const [service, amount] of Object.entries(services)) {
-      if (amount === 0) delete services[service];
-    }
+      // Zone-level plan subscriptions (Pro, Business, Enterprise per zone);
+      // paginate so accounts with more than one page of zones are not
+      // underreported.
+      let page = 1;
+      let totalPages = 1;
+      let capWarned = false;
+      while (page <= totalPages) {
+        const zonesResponse = await getWithRetry(
+          `${CLOUDFLARE_API_BASE}/zones`,
+          {
+            headers,
+            timeout: COST_HTTP_TIMEOUT_MS,
+            params: {
+              "account.id": accountId,
+              per_page: ZONES_PER_PAGE,
+              page,
+            },
+          },
+          span,
+        );
+        const zones: Zone[] = zonesResponse.data?.result ?? [];
+        for (const zone of zones) {
+          const planName = zone.plan?.name;
+          const planPrice =
+            zone.plan?.price === undefined
+              ? 0
+              : RequireFiniteAmount(
+                  zone.plan.price,
+                  "Cloudflare zone plan price",
+                );
+          if (!planName || planPrice === 0) continue;
+          const key = `Zone Plan: ${planName}`;
+          services[key] = parseFloat(
+            ((services[key] || 0) + planPrice).toFixed(2),
+          );
+        }
+        const resultInfo = zonesResponse.data?.result_info;
+        const reportedPages =
+          typeof resultInfo?.total_pages === "number"
+            ? resultInfo.total_pages
+            : 1;
+        if (reportedPages > ZONES_MAX_PAGES) {
+          if (!capWarned) {
+            logger.warn(
+              `Cloudflare zone pagination reached the ${ZONES_MAX_PAGES}-page cap; results may be truncated`,
+              span,
+            );
+            capWarned = true;
+          }
+          totalPages = ZONES_MAX_PAGES;
+        } else {
+          totalPages = reportedPages;
+        }
+        page += 1;
+      }
 
-    let total = 0;
-    for (const v of Object.values(services)) total += v;
-    total = parseFloat(total.toFixed(2));
+      for (const [service, amount] of Object.entries(services)) {
+        if (amount === 0) delete services[service];
+      }
 
-    span.end();
-    return { total, services };
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+      let total = 0;
+      for (const v of Object.values(services)) total += v;
+      total = parseFloat(total.toFixed(2));
+
+      return { total, services };
+    },
+  );
 }

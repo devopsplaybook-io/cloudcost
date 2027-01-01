@@ -1,5 +1,5 @@
 import { Span } from "@opentelemetry/sdk-trace";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { CostManagementClient } from "@azure/arm-costmanagement";
 import { ClientSecretCredential } from "@azure/identity";
 import axios from "axios";
@@ -10,6 +10,7 @@ import {
   RequireFiniteAmount,
 } from "./CostBreakdownInterface";
 import { GetUtcMonthWindow } from "./MonthWindow";
+import { WithFetchSpan } from "./FetchSpan";
 
 const logger = OTelLogger().createModuleLogger("AzureCost");
 
@@ -134,9 +135,7 @@ async function queryUsageWithRetry(
 export async function AzureGetMonthCurrent(
   context: Span,
 ): Promise<CostBreakdownInterface> {
-  const span = OTelTracer().startSpan("AzureCostGetMonthCurrent", context);
-
-  try {
+  return WithFetchSpan("AzureCostGetMonthCurrent", context, async (span) => {
     const clientId = process.env.AZURE_CLIENT_ID || "";
     const tenantId = process.env.AZURE_TENANT_ID || "";
     const clientSecret = process.env.AZURE_CLIENT_SECRET || "";
@@ -223,11 +222,6 @@ export async function AzureGetMonthCurrent(
       if (amount === 0) delete services[service];
     }
 
-    span.end();
     return { total, services };
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+  });
 }

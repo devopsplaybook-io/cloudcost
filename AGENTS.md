@@ -24,6 +24,8 @@ cloudcost/
 │   │   ├── Timeout.ts         # WithTimeout helper (AbortController) for SDK calls
 │   │   ├── cloud/
 │   │   │   ├── CostBreakdownInterface.ts  # Shared { total, services } shape
+│   │   │   ├── FetchSpan.ts              # Shared fetch-span lifecycle helper (WithFetchSpan)
+│   │   │   ├── BalanceEnvelope.ts         # Shared balance envelope validation/error-result helpers
 │   │   │   ├── MonthWindow.ts             # Shared UTC month window (dates, billingCycle, invoiceMonth)
 │   │   │   ├── AWSCost.ts                # AWS Cost Explorer SDK
 │   │   │   ├── AzureCost.ts              # Azure Cost Management SDK
@@ -114,8 +116,9 @@ npm run dependencies
 3. Add the provider entry to the `CLOUDS` array in `CloudDefinitions.ts` (key, label, configFlag, fetcher)
 4. Add an initial zero entry in the `cost` record in `CloudDefinitions.ts`
 5. If the provider needs special metrics (like DeepSeek), add them in `Metrics.ts`
-6. Add tests in `src/cloud/<Provider>Cost.spec.ts`
-7. Update `Config.spec.ts` to cover the new config flag default
+6. Add a `ProviderConfigCheck.ts` rule when the provider has required env vars or invalid values, and update the summary/docs where applicable
+7. Add tests in `src/cloud/<Provider>Cost.spec.ts`
+8. Update `Config.spec.ts` to cover the new config flag default
 
 ### Adding a New AI-Token Provider
 
@@ -130,11 +133,11 @@ Every cloud fetcher must:
 
 - Accept a `Span` context parameter for OTel tracing
 - Return `Promise<CostBreakdownInterface>` with `{ total: number, services: Record<string, number> }`
-- Create a child span via `OTelTracer().startSpan(...)` and end it before returning
-- On error: set span status to error code `2`, end the span, then re-throw
+- Run the fetch inside `WithFetchSpan(name, context, fn)` from `cloud/FetchSpan.ts`, which starts the child span, sets error status code `2` on thrown errors (or a non-fatal error result via `errorOf`), ends the span exactly once and re-throws; fetchers must not call `startSpan`, `span.setStatus` or `span.end` directly
+- Validate balance API envelopes/payloads with `ValidateEnvelope()` and return typed non-fatal errors via `BalanceErrorResult()` from `cloud/BalanceEnvelope.ts`, keeping the `{ balances: [], error }` shape uniform
 - Derive the queried month from the shared `GetUtcMonthWindow()` helper (`cloud/MonthWindow.ts`), never from local-time calendar fields
 - Bound every outbound request with `COST_HTTP_TIMEOUT_MS` (30 s): axios `timeout`, Azure `requestOptions.timeout`, Alibaba `connectTimeout`/`readTimeout`, or `WithTimeout()` + `abortSignal` for AWS SDK calls
-- Wrap idempotent HTTP GETs in the shared `WithRetry()` helper (`Retry.ts`) — used by Azure, Cloudflare, GitHub, DeepSeek, Moonshot AI, Z.AI, Jev and the Qoder token exchange and usage GET: HTTP 408, 429, 5xx, 403 carrying a `Retry-After` header (secondary rate limits) or transient network errors are retried up to 4 attempts with exponential backoff and jitter, honoring `Retry-After` (delta-seconds or HTTP-date) and `x-ms-retry-after-ms` (capped at 120 s). The Azure SDK retry policy is disabled (`retryOptions: { maxRetries: 0 }`) so `WithRetry` is the only retry layer
+- Wrap idempotent HTTP GETs in the shared `WithRetry()` helper (`Retry.ts`) — used by Azure, Cloudflare, GitHub, DeepSeek, Moonshot AI, Z.AI, Jev and the Qoder token exchange and usage GET: HTTP 408, 429, 5xx, 403 carrying a `Retry-After` header (secondary rate limits) or transient network errors are retried up to 4 attempts with exponential backoff and jitter, honoring `Retry-After` (delta-seconds or HTTP-date) and `x-ms-retry-after-ms` (capped at 120 s). The Azure SDK retry policy is disabled (`retryOptions: { maxRetries: 0 }`) so `WithRetry` is the only retry layer. `WithRetry` intentionally remains alongside `HttpRetry` in `@devopsplaybook.io/common-utils` (which is axios-only, defaults to one attempt, caps at 10 attempts and only reads `Retry-After` on 429); it must not be replaced by that weaker helper without first generalizing the shared library
 - Follow API pagination: AWS Cost Explorer `NextPageToken`, Azure Cost Management `nextLink`, Alibaba `PageSize: 300` + `PageNum` and Cloudflare zone pages are aggregated across every page. Every bounded pagination loop (AWS 50, Azure 20, Alibaba 100, Cloudflare 100 pages) logs a warning when it stops at the cap so a truncated total is visible
 - Azure Cost Management responses wrap the result in a `properties` envelope (`{ id, name, type, properties: { columns, rows, nextLink } }`). The SDK deserializer spreads `properties` onto the object returned by `query.usage`, so only the first page is flat; the raw `axios` continuation POST is not deserialized and stays wrapped. Parse both shapes (envelope wins when present) or a continuation page silently contributes no rows, and warn when a page reports a `nextLink` with no parseable rows
 - Never store non-finite amounts: use `RequireFiniteAmount()` from `cloud/CostBreakdownInterface.ts` for required provider costs (missing/malformed values fail the fetch) and `ToFiniteNumber()` for optional balances (missing/malformed values are reported as unknown, not `0`/`NaN`)

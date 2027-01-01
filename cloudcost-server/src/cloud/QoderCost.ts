@@ -1,6 +1,6 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import axios from "axios";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { GetErrorStatusCode, WithRetry } from "../Retry";
 import {
   COST_HTTP_TIMEOUT_MS,
@@ -9,6 +9,8 @@ import {
   AITokenBalance,
   AITokenBucket,
 } from "./CostBreakdownInterface";
+import { WithFetchSpan } from "./FetchSpan";
+import { BalanceErrorResult, ValidateEnvelope } from "./BalanceEnvelope";
 
 const logger = OTelLogger().createModuleLogger("QoderCost");
 
@@ -111,10 +113,14 @@ async function exchangeJobToken(
 
   const data = response?.data as Record<string, unknown> | undefined;
   const token = typeof data?.token === "string" ? data.token.trim() : "";
-  if (!token) {
-    const error = "Qoder token exchange failed: invalid response payload";
-    logger.warn(error, span);
-    return { error };
+  const check = ValidateEnvelope(
+    data,
+    () => token !== "",
+    () => "Qoder token exchange failed: invalid response payload",
+  );
+  if (!check.ok) {
+    logger.warn(check.error, span);
+    return { error: check.error };
   }
 
   return { token, expiresAtMs: parseExpiresAtMs(data, Date.now()) };
@@ -240,113 +246,107 @@ function dedicatedRemaining(
 export async function QoderGetBalance(
   context: Span,
 ): Promise<QoderFetchResult> {
-  const span = OTelTracer().startSpan("QoderGetBalance", context);
-
-  try {
-    const personalToken = (process.env.QODER_PERSONAL_ACCESS_TOKEN || "").trim();
-    if (!personalToken) {
-      throw new Error("Missing QODER_PERSONAL_ACCESS_TOKEN");
-    }
-
-    const baseUrl = getApiBase();
-    const machineId = getMachineId();
-
-    let tokenResult = await getJobToken(
-      baseUrl,
-      personalToken,
-      machineId,
-      false,
-      span,
-    );
-    if (tokenResult.error || !tokenResult.token) {
-      const error = tokenResult.error ?? "Qoder token exchange failed";
-      span.setStatus({ code: 2, message: error });
-      span.end();
-      return { balances: [], error };
-    }
-    let token = tokenResult.token;
-
-    let response;
-    try {
-      response = await fetchUsage(baseUrl, token, span);
-    } catch (err) {
-      if (GetErrorStatusCode(err) !== 401) {
-        throw err;
+  return WithFetchSpan(
+    "QoderGetBalance",
+    context,
+    async (span): Promise<QoderFetchResult> => {
+      const personalToken = (
+        process.env.QODER_PERSONAL_ACCESS_TOKEN || ""
+      ).trim();
+      if (!personalToken) {
+        throw new Error("Missing QODER_PERSONAL_ACCESS_TOKEN");
       }
-      cachedJobToken = null;
-      tokenResult = await getJobToken(
+
+      const baseUrl = getApiBase();
+      const machineId = getMachineId();
+
+      let tokenResult = await getJobToken(
         baseUrl,
         personalToken,
         machineId,
-        true,
+        false,
         span,
       );
       if (tokenResult.error || !tokenResult.token) {
         const error = tokenResult.error ?? "Qoder token exchange failed";
-        span.setStatus({ code: 2, message: error });
-        span.end();
-        return { balances: [], error };
+        return BalanceErrorResult<AITokenBalance>(error);
       }
-      token = tokenResult.token;
+      let token = tokenResult.token;
+
+      let response;
       try {
         response = await fetchUsage(baseUrl, token, span);
-      } catch (retryErr) {
-        if (GetErrorStatusCode(retryErr) !== 401) {
-          throw retryErr;
+      } catch (err) {
+        if (GetErrorStatusCode(err) !== 401) {
+          throw err;
         }
-        const error = "Qoder usage API unauthorized after token refresh";
-        logger.warn(error, span);
-        span.setStatus({ code: 2, message: error });
-        span.end();
-        return { balances: [], error };
+        cachedJobToken = null;
+        tokenResult = await getJobToken(
+          baseUrl,
+          personalToken,
+          machineId,
+          true,
+          span,
+        );
+        if (tokenResult.error || !tokenResult.token) {
+          const error = tokenResult.error ?? "Qoder token exchange failed";
+          return BalanceErrorResult<AITokenBalance>(error);
+        }
+        token = tokenResult.token;
+        try {
+          response = await fetchUsage(baseUrl, token, span);
+        } catch (retryErr) {
+          if (GetErrorStatusCode(retryErr) !== 401) {
+            throw retryErr;
+          }
+          const error = "Qoder usage API unauthorized after token refresh";
+          logger.warn(error, span);
+          return BalanceErrorResult<AITokenBalance>(error);
+        }
       }
-    }
 
-    const data = response?.data as Record<string, unknown> | undefined;
-    const balances: AITokenBalance[] = [];
-    const addBalance = (bucket: AITokenBucket, remaining: number): void => {
-      balances.push({
-        provider: "qoder",
-        bucket,
-        remaining: parseFloat(remaining.toFixed(2)),
-      });
-    };
+      const data = response?.data as Record<string, unknown> | undefined;
+      const balances: AITokenBalance[] = [];
+      const addBalance = (bucket: AITokenBucket, remaining: number): void => {
+        balances.push({
+          provider: "qoder",
+          bucket,
+          remaining: parseFloat(remaining.toFixed(2)),
+        });
+      };
 
-    const plan = quotaRemaining(data, "userQuota", "plan", span);
-    if (plan !== undefined) {
-      addBalance("plan", plan);
-    }
-    const addon = quotaRemaining(data, "addOnQuota", "add-on", span);
-    if (addon !== undefined) {
-      addBalance("addon", addon);
-    }
-    const dedicated = dedicatedRemaining(data, span);
-    if (dedicated !== undefined) {
-      addBalance("dedicated", dedicated);
-    }
+      const plan = quotaRemaining(data, "userQuota", "plan", span);
+      if (plan !== undefined) {
+        addBalance("plan", plan);
+      }
+      const addon = quotaRemaining(data, "addOnQuota", "add-on", span);
+      if (addon !== undefined) {
+        addBalance("addon", addon);
+      }
+      const dedicated = dedicatedRemaining(data, span);
+      if (dedicated !== undefined) {
+        addBalance("dedicated", dedicated);
+      }
 
-    const usage: QoderQuotaUsage = {};
-    const totalUsagePercentRaw = ToFiniteNumber(data?.totalUsagePercentage);
-    if (totalUsagePercentRaw !== undefined) {
-      usage.totalUsagePercent =
-        totalUsagePercentRaw <= 1
-          ? totalUsagePercentRaw * 100
-          : totalUsagePercentRaw;
-    }
-    if (typeof data?.isQuotaExceeded === "boolean") {
-      usage.isQuotaExceeded = data.isQuotaExceeded;
-    }
+      const usage: QoderQuotaUsage = {};
+      const totalUsagePercentRaw = ToFiniteNumber(data?.totalUsagePercentage);
+      if (totalUsagePercentRaw !== undefined) {
+        usage.totalUsagePercent =
+          totalUsagePercentRaw <= 1
+            ? totalUsagePercentRaw * 100
+            : totalUsagePercentRaw;
+      }
+      if (typeof data?.isQuotaExceeded === "boolean") {
+        usage.isQuotaExceeded = data.isQuotaExceeded;
+      }
 
-    span.end();
-    for (const b of balances) {
-      logger.info(`Qoder ${b.bucket} balance: ${b.remaining} credits`, span);
-    }
-    return Object.keys(usage).length > 0
-      ? { balances, usage }
-      : { balances };
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+      for (const b of balances) {
+        logger.info(`Qoder ${b.bucket} balance: ${b.remaining} credits`, span);
+      }
+      return Object.keys(usage).length > 0
+        ? { balances, usage }
+        : { balances };
+    },
+    { errorOf: (r) => r.error },
+  );
 }

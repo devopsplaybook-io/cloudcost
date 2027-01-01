@@ -153,6 +153,18 @@ export interface RetryOptions {
 }
 
 /**
+ * Intentionally kept separate from `HttpRetry` in
+ * `@devopsplaybook.io/common-utils`: `HttpRetry` is axios-only
+ * (`HttpRetryIsRetryable` requires `axios.isAxiosError`), defaults to one
+ * attempt, caps at 10 attempts and only reads `Retry-After` on 429. CloudCost
+ * needs 408, 429, 5xx, 403-with-`Retry-After`, transient network error codes,
+ * `Retry-After` (delta-seconds or HTTP-date) and `x-ms-retry-after-ms` on any
+ * retryable status, non-axios SDK errors (Azure via `GetErrorStatusCode`), and
+ * 4 attempts. Do not collapse this into the weaker helper without first
+ * generalizing the shared library.
+ */
+
+/**
  * Run an idempotent operation with bounded retries. Retryable errors (429, 5xx,
  * transient network failures) are retried with backoff up to `maxAttempts`
  * total attempts; every other error is re-thrown immediately. `onRetry` is

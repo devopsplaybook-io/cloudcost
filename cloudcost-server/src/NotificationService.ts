@@ -377,6 +377,48 @@ export function NotificationResetAITokenUsage(): void {
  * delivered after a successful send, so a failed delivery is retried on the
  * next check.
  */
+interface FetchFailureSource {
+  statusKey: string;
+  subject: string;
+  configFlag: keyof Config;
+}
+
+interface FetchFailureGroup {
+  titlePrefix: string;
+  fetchLabel: string;
+  sources: FetchFailureSource[];
+}
+
+const FETCH_FAILURE_GROUPS: FetchFailureGroup[] = [
+  {
+    titlePrefix: "Cloud cost fetch failing",
+    fetchLabel: "cost fetch",
+    sources: CLOUDS.map((cloud) => ({
+      statusKey: cloud.key,
+      subject: cloud.label,
+      configFlag: cloud.configFlag,
+    })),
+  },
+  {
+    titlePrefix: "LLM credit fetch failing",
+    fetchLabel: "credit fetch",
+    sources: LLM_BALANCE_SOURCES.map((source) => ({
+      statusKey: source.provider,
+      subject: source.provider,
+      configFlag: source.configFlag,
+    })),
+  },
+  {
+    titlePrefix: "AI token balance fetch failing",
+    fetchLabel: "AI token balance fetch",
+    sources: AI_TOKEN_BALANCE_SOURCES.map((source) => ({
+      statusKey: source.provider,
+      subject: source.provider,
+      configFlag: source.configFlag,
+    })),
+  },
+];
+
 export async function NotificationCheckFetchFailures(): Promise<void> {
   if (!notificationClient || !notificationClient.isEnabled()) {
     return;
@@ -387,81 +429,35 @@ export async function NotificationCheckFetchFailures(): Promise<void> {
     return;
   }
 
-  for (const cloud of CLOUDS) {
-    if (!config[cloud.configFlag]) {
-      continue;
-    }
-    const status = GetProviderFetchStatus(cloud.key);
-    if (
-      !status ||
-      status.consecutiveFailures < threshold ||
-      status.failureAlerted
-    ) {
-      continue;
-    }
-    const title = `Cloud cost fetch failing: ${cloud.label}`;
-    const body = `${cloud.label} cost fetch has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
+  for (const group of FETCH_FAILURE_GROUPS) {
+    for (const source of group.sources) {
+      if (!config[source.configFlag]) {
+        continue;
+      }
+      const status = GetProviderFetchStatus(source.statusKey);
+      if (
+        !status ||
+        status.consecutiveFailures < threshold ||
+        status.failureAlerted
+      ) {
+        continue;
+      }
+      const title = `${group.titlePrefix}: ${source.subject}`;
+      const body = `${source.subject} ${group.fetchLabel} has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
 
-    const response = await notificationClient.warning(title, body, "cloudcost");
-    if (response) {
-      MarkFetchFailureAlerted(cloud.key);
-      logger.info(`Fetch failure notification sent: ${title}`);
-    } else {
-      logger.warn(
-        `Fetch failure notification delivery failed, retrying on the next check: ${title}`,
+      const response = await notificationClient.warning(
+        title,
+        body,
+        "cloudcost",
       );
-    }
-  }
-
-  for (const source of LLM_BALANCE_SOURCES) {
-    if (!config[source.configFlag]) {
-      continue;
-    }
-    const status = GetProviderFetchStatus(source.provider);
-    if (
-      !status ||
-      status.consecutiveFailures < threshold ||
-      status.failureAlerted
-    ) {
-      continue;
-    }
-    const title = `LLM credit fetch failing: ${source.provider}`;
-    const body = `${source.provider} credit fetch has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
-
-    const response = await notificationClient.warning(title, body, "cloudcost");
-    if (response) {
-      MarkFetchFailureAlerted(source.provider);
-      logger.info(`Fetch failure notification sent: ${title}`);
-    } else {
-      logger.warn(
-        `Fetch failure notification delivery failed, retrying on the next check: ${title}`,
-      );
-    }
-  }
-
-  for (const source of AI_TOKEN_BALANCE_SOURCES) {
-    if (!config[source.configFlag]) {
-      continue;
-    }
-    const status = GetProviderFetchStatus(source.provider);
-    if (
-      !status ||
-      status.consecutiveFailures < threshold ||
-      status.failureAlerted
-    ) {
-      continue;
-    }
-    const title = `AI token balance fetch failing: ${source.provider}`;
-    const body = `${source.provider} AI token balance fetch has failed ${status.consecutiveFailures} consecutive times. Last error: ${status.lastError ?? "unknown"}. Last successful fetch: ${status.lastSuccessAt ? `${formatTimestamp(status.lastSuccessAt)} UTC` : "never"}.`;
-
-    const response = await notificationClient.warning(title, body, "cloudcost");
-    if (response) {
-      MarkFetchFailureAlerted(source.provider);
-      logger.info(`Fetch failure notification sent: ${title}`);
-    } else {
-      logger.warn(
-        `Fetch failure notification delivery failed, retrying on the next check: ${title}`,
-      );
+      if (response) {
+        MarkFetchFailureAlerted(source.statusKey);
+        logger.info(`Fetch failure notification sent: ${title}`);
+      } else {
+        logger.warn(
+          `Fetch failure notification delivery failed, retrying on the next check: ${title}`,
+        );
+      }
     }
   }
 }
@@ -581,6 +577,23 @@ export function NotificationResetBudget(): void {
   previousForecastExceeded = null;
 }
 
+function buildProviderFetchLabel(
+  provider: string,
+  includeFetchStatus: boolean,
+): string {
+  if (!includeFetchStatus) {
+    return provider;
+  }
+  const status = GetProviderFetchStatus(provider);
+  if (status?.lastAttemptSuccess === false) {
+    return `${provider} (last fetch failed)`;
+  }
+  if (!status?.lastSuccessAt) {
+    return `${provider} (no successful fetch yet)`;
+  }
+  return provider;
+}
+
 /**
  * Build the Markdown "LLM remaining credits" table (all enabled providers ×
  * currencies with totals) shared by the monthly summary and the low-credit
@@ -616,16 +629,10 @@ function buildLLMCreditsTable(includeFetchStatus = false): string {
           ? value.toFixed(2)
           : "-";
       });
-      const status = includeFetchStatus
-        ? GetProviderFetchStatus(source.provider)
-        : undefined;
-      const providerLabel = !includeFetchStatus
-        ? source.provider
-        : status?.lastAttemptSuccess === false
-          ? `${source.provider} (last fetch failed)`
-          : !status?.lastSuccessAt
-            ? `${source.provider} (no successful fetch yet)`
-            : source.provider;
+      const providerLabel = buildProviderFetchLabel(
+        source.provider,
+        includeFetchStatus,
+      );
       lines.push(`| ${providerLabel} | ${cells.join(" | ")} |`);
     }
     const totalCells = currencyList.map((currency) => {
@@ -679,16 +686,10 @@ function buildAITokenBalancesTable(includeFetchStatus = false): string {
         ? value.toFixed(2)
         : "-";
     });
-    const status = includeFetchStatus
-      ? GetProviderFetchStatus(source.provider)
-      : undefined;
-    const providerLabel = !includeFetchStatus
-      ? source.provider
-      : status?.lastAttemptSuccess === false
-        ? `${source.provider} (last fetch failed)`
-        : !status?.lastSuccessAt
-          ? `${source.provider} (no successful fetch yet)`
-          : source.provider;
+    const providerLabel = buildProviderFetchLabel(
+      source.provider,
+      includeFetchStatus,
+    );
     lines.push(`| ${providerLabel} | ${cells.join(" | ")} |`);
   }
   return lines.join("\n");
