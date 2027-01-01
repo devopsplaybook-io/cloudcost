@@ -1,6 +1,7 @@
 import { Config } from "./Config";
 import { OTelLogger } from "./OTelContext";
 import { GOOGLECLOUD_IDENTIFIER_PATTERN } from "./cloud/GoogleCloudCost";
+import { ValidateQoderApiBase } from "./cloud/QoderCost";
 
 const logger = OTelLogger().createModuleLogger("provider-config");
 
@@ -129,17 +130,8 @@ const PROVIDER_CHECKS: {
       if (!apiBase) {
         return [];
       }
-      try {
-        const url = new URL(apiBase);
-        if (url.protocol === "http:" || url.protocol === "https:") {
-          return [];
-        }
-      } catch {
-        // fall through to the invalid configuration message
-      }
-      return [
-        `QODER_API_BASE must be a valid http or https URL (got '${apiBase}')`,
-      ];
+      const error = ValidateQoderApiBase(apiBase);
+      return error ? [error] : [];
     },
   },
 ];

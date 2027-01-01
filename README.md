@@ -177,7 +177,7 @@ All cost figures are month-to-date and expressed in USD, using the current UTC c
 | `COST_ENABLED_ALIBABACLOUD` | Enable Alibaba Cloud cost fetching | `false` |
 | `COST_ENABLED_GOOGLECLOUD`  | Enable Google Cloud cost fetching  | `false` |
 | `COST_ENABLED_CLOUDFLARE`   | Enable Cloudflare cost fetching    | `false` |
-| `COST_ENABLED_DEEPSEEK`     | Enable DeepSeek API cost tracking  | `false` |
+| `COST_ENABLED_DEEPSEEK`     | Enable DeepSeek balance tracking   | `false` |
 | `COST_ENABLED_MOONSHOTAI`   | Enable Moonshot AI cost tracking   | `false` |
 | `COST_ENABLED_ZAI`          | Enable Z.AI credit tracking        | `false` |
 | `COST_ENABLED_JEV`          | Enable Jev credit tracking         | `false` |
@@ -243,7 +243,7 @@ GitHub cost is read from the selected account's current-month billing usage repo
 
 ### DeepSeek
 
-DeepSeek does not provide a monthly usage API. Cost is derived from the account balance: `topped_up_balance - total_balance` gives the total amount spent since the account was created, and the remaining balance is exposed as a gauge metric.
+DeepSeek does not provide a monthly usage or cost API. Only the account balance is available from `GET https://api.deepseek.com/user/balance`: `balance_infos[].total_balance` is read per currency and each known balance is exposed on the consolidated LLM remaining-credit gauges (`ai.balance.usd` / `ai.balance.cny`, with `provider="deepseek"`). No cost is derived from the balance and DeepSeek is not part of the monthly cloud cost metrics.
 
 | Variable           | Description      | Default |
 | ------------------ | ---------------- | ------- |
@@ -293,7 +293,7 @@ Missing or non-finite quota fields are reported as unknown (omitted from the gau
 | `COST_ENABLED_QODER` | Enable Qoder AI-token balance tracking | `false` |
 | `QODER_PERSONAL_ACCESS_TOKEN` | Qoder personal access token (`pt-...`); secret, read from the environment only and never logged | |
 | `QODER_MACHINE_ID` | Optional machine identifier sent with the token exchange | |
-| `QODER_API_BASE` | Optional Qoder API base URL (http or https) | `https://openapi.qoder.sh` |
+| `QODER_API_BASE` | Optional Qoder API base URL; must be an HTTPS URL (non-HTTPS is rejected at startup and by the fetcher before any credential is sent) | `https://openapi.qoder.sh` |
 
 ## Notifications
 

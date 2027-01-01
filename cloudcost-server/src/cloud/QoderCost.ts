@@ -39,9 +39,25 @@ export function QoderClearTokenCache(): void {
   cachedJobToken = null;
 }
 
+export function ValidateQoderApiBase(apiBase: string): string | undefined {
+  try {
+    const url = new URL(apiBase);
+    if (url.protocol === "https:") {
+      return undefined;
+    }
+  } catch {
+    // fall through to the invalid configuration message
+  }
+  return `QODER_API_BASE must be a valid https URL (got '${apiBase}')`;
+}
+
 function getApiBase(): string {
   const configured = (process.env.QODER_API_BASE || "").trim();
   const base = configured || QODER_DEFAULT_API_BASE;
+  const error = ValidateQoderApiBase(base);
+  if (error) {
+    throw new Error(error);
+  }
   return base.replace(/\/+$/, "");
 }
 
