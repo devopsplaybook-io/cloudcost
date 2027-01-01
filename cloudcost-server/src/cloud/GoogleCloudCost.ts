@@ -4,7 +4,7 @@ import { OTelTracer } from "../OTelContext";
 import { CostBreakdownInterface, RequireFiniteAmount } from "./CostBreakdownInterface";
 import { GetUtcMonthWindow } from "./MonthWindow";
 
-const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const GOOGLECLOUD_IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]+$/;
 const MAXIMUM_BYTES_BILLED = "1000000000";
 // Intentional exception to the 30 s COST_HTTP_TIMEOUT_MS used by every other
 // provider: a month-long billing-export aggregation can legitimately run for
@@ -31,7 +31,6 @@ export async function GoogleCloudGetMonthCurrent(
       !billingTable && "GOOGLECLOUD_BILLING_TABLE",
     ].filter(Boolean);
     if (missing.length > 0) {
-      span.end();
       throw new Error(
         `Missing Google Cloud billing configuration: ${missing.join(", ")}`,
       );
@@ -40,11 +39,10 @@ export async function GoogleCloudGetMonthCurrent(
     // The table name is interpolated into the query, so validate each
     // component as defense-in-depth against identifier injection.
     if (
-      !IDENTIFIER_PATTERN.test(billingProjectId) ||
-      !IDENTIFIER_PATTERN.test(billingDataset) ||
-      !IDENTIFIER_PATTERN.test(billingTable)
+      !GOOGLECLOUD_IDENTIFIER_PATTERN.test(billingProjectId) ||
+      !GOOGLECLOUD_IDENTIFIER_PATTERN.test(billingDataset) ||
+      !GOOGLECLOUD_IDENTIFIER_PATTERN.test(billingTable)
     ) {
-      span.end();
       throw new Error(
         "Invalid Google Cloud billing configuration: GOOGLECLOUD_BILLING_PROJECT_ID, GOOGLECLOUD_BILLING_DATASET and GOOGLECLOUD_BILLING_TABLE may only contain letters, digits, underscores and dashes",
       );
@@ -86,12 +84,13 @@ export async function GoogleCloudGetMonthCurrent(
           2,
         ),
       );
-      if (cost !== 0) {
-        services[serviceName] = parseFloat(
-          ((services[serviceName] || 0) + cost).toFixed(2),
-        );
-        total += cost;
-      }
+      services[serviceName] = parseFloat(
+        ((services[serviceName] || 0) + cost).toFixed(2),
+      );
+      total += cost;
+    }
+    for (const [service, amount] of Object.entries(services)) {
+      if (amount === 0) delete services[service];
     }
     total = parseFloat(total.toFixed(2));
 

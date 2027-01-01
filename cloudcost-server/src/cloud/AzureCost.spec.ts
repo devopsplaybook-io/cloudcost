@@ -119,6 +119,23 @@ describe("AzureCost", () => {
       });
     });
 
+    it("should omit services whose rounded cost is zero while keeping the total", async () => {
+      usageMock.mockResolvedValueOnce({
+        columns: [{ name: "PreTaxCost" }, { name: "ServiceName" }],
+        rows: [
+          [10, "Virtual Machines"],
+          [-10, "Virtual Machines"],
+          [0.001, "Tiny"],
+          [2.25, "Storage"],
+        ],
+      });
+
+      await expect(AzureGetMonthCurrent(fakeSpan)).resolves.toEqual({
+        total: 2.25,
+        services: { Storage: 2.25 },
+      });
+    });
+
     it("should disable the SDK retry policy so WithRetry is the only layer", async () => {
       usageMock.mockResolvedValueOnce({ rows: [] });
 

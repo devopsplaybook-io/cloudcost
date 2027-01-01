@@ -88,6 +88,27 @@ describe("GitHubCost", () => {
     );
   });
 
+  it("omits services whose rounded amount is zero while keeping the total", async () => {
+    process.env.GITHUB_TOKEN = "test-token";
+    process.env.GITHUB_ACCOUNT = "example-org";
+    mockedAxios.get.mockResolvedValueOnce({
+      data: {
+        usageItems: [
+          { product: "Copilot", sku: "Cancel", netAmount: 5 },
+          { product: "Copilot", sku: "Cancel", netAmount: -5 },
+          { product: "Tiny", sku: "Fraction", netAmount: 0.001 },
+          { product: "Free" },
+          { product: "Actions", sku: "Linux", netAmount: 2.25 },
+        ],
+      },
+    });
+
+    await expect(GitHubGetMonthCurrent(fakeSpan)).resolves.toEqual({
+      total: 2.25,
+      services: { "Actions / Linux": 2.25 },
+    });
+  });
+
   it("uses the personal account endpoint when configured", async () => {
     process.env.GITHUB_TOKEN = "test-token";
     const config = new Config();

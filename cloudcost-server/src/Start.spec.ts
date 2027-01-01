@@ -269,6 +269,48 @@ describe("Start", () => {
     expect(NotificationCheckFetchFailures).toHaveBeenCalledTimes(2);
   });
 
+  it("should isolate a failing cost collector step and still run the notification checks", async () => {
+    jest
+      .mocked(CostCollectorFetch)
+      .mockRejectedValueOnce(new Error("collector exploded"));
+
+    await expect(Start()).resolves.toBeUndefined();
+
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      "Unexpected error in cost fetch cycle step: CostCollectorFetch",
+      expect.any(Error),
+    );
+    expect(NotificationCheckThreshold).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckBudget).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckLLMBalances).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckAITokenUsage).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckFetchFailures).toHaveBeenCalledTimes(1);
+  });
+
+  it("should isolate a failing notification step and release the cycle guard", async () => {
+    jest
+      .mocked(NotificationCheckThreshold)
+      .mockRejectedValueOnce(new Error("threshold exploded"));
+
+    await Start();
+
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      "Unexpected error in cost fetch cycle step: NotificationCheckThreshold",
+      expect.any(Error),
+    );
+    expect(NotificationCheckBudget).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckLLMBalances).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckAITokenUsage).toHaveBeenCalledTimes(1);
+    expect(NotificationCheckFetchFailures).toHaveBeenCalledTimes(1);
+
+    const fetchCronCallback = jest.mocked(cron.schedule).mock
+      .calls[0][1] as () => Promise<void>;
+    await fetchCronCallback();
+
+    expect(CostCollectorFetch).toHaveBeenCalledTimes(2);
+    expect(NotificationCheckThreshold).toHaveBeenCalledTimes(2);
+  });
+
   it("should register the metrics before the first fetch", async () => {
     await Start();
 

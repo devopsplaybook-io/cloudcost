@@ -53,20 +53,40 @@ jest.mock("./OTelContext", () => {
     setStatus: jest.fn(),
     end: jest.fn(),
   };
+  const moduleLogger = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+  };
   return {
-    OTelLogger: () => ({
-      createModuleLogger: () => ({
-        info: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn(),
-      }),
-    }),
+    mockLogger: moduleLogger,
+    OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
     OTelTracer: () => ({ startSpan: () => span }),
   };
 });
 
+function mockLogger(): {
+  info: jest.Mock;
+  warn: jest.Mock;
+  error: jest.Mock;
+  debug: jest.Mock;
+} {
+  return (
+    jest.requireMock("./OTelContext") as unknown as {
+      mockLogger: {
+        info: jest.Mock;
+        warn: jest.Mock;
+        error: jest.Mock;
+        debug: jest.Mock;
+      };
+    }
+  ).mockLogger;
+}
+
 describe("CostCollector", () => {
   const span = OTelTracer().startSpan("test") as unknown as {
+    addEvent: jest.Mock;
     setAttribute: jest.Mock;
     setStatus: jest.Mock;
     end: jest.Mock;
@@ -376,6 +396,70 @@ describe("CostCollector", () => {
 
     expect(jevBalances.USD).toBe(4.25);
     expect(GetProviderFetchStatus("jev")?.lastAttemptSuccess).toBe(false);
+  });
+
+  it("should keep the last known DeepSeek balance when a malformed payload is rejected", async () => {
+    const config = new Config();
+    config.COST_ENABLED_DEEPSEEK = true;
+    CostCollectorInit(config);
+    deepseekBalances.CNY = 3;
+    deepseekBalances.USD = 5;
+    llmFetchers.deepseek.mockRejectedValue(
+      new Error(
+        "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
+      ),
+    );
+
+    await CostCollectorFetch();
+
+    expect(deepseekBalances.CNY).toBe(3);
+    expect(deepseekBalances.USD).toBe(5);
+    expect(GetProviderFetchStatus("deepseek")).toMatchObject({
+      lastAttemptSuccess: false,
+      lastError:
+        "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
+      consecutiveFailures: 1,
+    });
+    expect(span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.OK });
+    expect(span.setAttribute).toHaveBeenCalledWith(
+      "providers.failed.names",
+      "deepseek",
+    );
+  });
+
+  it("should bound the span event and log per-service costs at debug level", async () => {
+    const config = new Config();
+    config.COST_ENABLED_AWS = true;
+    CostCollectorInit(config);
+    fetchers.aws.mockResolvedValue({
+      total: 12.5,
+      services: { "Amazon S3": 10, "Amazon EC2": 2.5 },
+    });
+
+    await CostCollectorFetch();
+
+    expect(span.addEvent).toHaveBeenCalledTimes(1);
+    expect(span.addEvent).toHaveBeenCalledWith(
+      "AWS cost: $12.5 (2 services)",
+    );
+    expect(mockLogger().info).toHaveBeenCalledWith(
+      "Current month AWS cost: $12.5",
+      span,
+    );
+    expect(mockLogger().debug).toHaveBeenCalledWith(
+      "AWS - Amazon S3: $10",
+      span,
+    );
+    expect(mockLogger().debug).toHaveBeenCalledWith(
+      "AWS - Amazon EC2: $2.5",
+      span,
+    );
+    const perServiceInfo = mockLogger().info.mock.calls.filter((call) =>
+      ["Amazon S3", "Amazon EC2"].some((service) =>
+        String(call[0]).includes(service),
+      ),
+    );
+    expect(perServiceInfo).toEqual([]);
   });
 
   it("should not call disabled providers", async () => {

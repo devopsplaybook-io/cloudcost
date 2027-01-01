@@ -1,5 +1,6 @@
 import { Config } from "./Config";
 import { OTelLogger } from "./OTelContext";
+import { GOOGLECLOUD_IDENTIFIER_PATTERN } from "./cloud/GoogleCloudCost";
 
 const logger = OTelLogger().createModuleLogger("provider-config");
 
@@ -45,6 +46,22 @@ const PROVIDER_CHECKS: {
         "GOOGLECLOUD_BILLING_DATASET",
         "GOOGLECLOUD_BILLING_TABLE",
       ]),
+    invalid: () => {
+      const invalid: string[] = [];
+      for (const key of [
+        "GOOGLECLOUD_BILLING_PROJECT_ID",
+        "GOOGLECLOUD_BILLING_DATASET",
+        "GOOGLECLOUD_BILLING_TABLE",
+      ]) {
+        const value = process.env[key];
+        if (value && !GOOGLECLOUD_IDENTIFIER_PATTERN.test(value)) {
+          invalid.push(
+            `${key} may only contain letters, digits, underscores and dashes (got '${value}')`,
+          );
+        }
+      }
+      return invalid;
+    },
   },
   {
     label: "Cloudflare",

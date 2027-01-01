@@ -6,6 +6,11 @@ import {
   qoderTokenBalances,
   zaiBalances,
 } from "./CloudDefinitions";
+import {
+  RecordFetchFailure,
+  RecordFetchSuccess,
+  ResetFetchStatuses,
+} from "./FetchStatus";
 import { MetricsInit } from "./Metrics";
 import { OTelMeter } from "./OTelContext";
 
@@ -34,6 +39,7 @@ describe("Metrics", () => {
     callbacks.clear();
     createObservableGauge.mockClear();
     jest.mocked(OTelMeter).mockReturnValue(meter);
+    ResetFetchStatuses();
     cost.github = { total: 0, services: {} };
     qoderTokenBalances.plan = undefined;
     qoderTokenBalances.addon = undefined;
@@ -50,7 +56,7 @@ describe("Metrics", () => {
     return points;
   }
 
-  it("includes GitHub in total and per-service cost gauges when enabled", () => {
+  it("includes GitHub in total and per-cloud cost gauges when enabled", () => {
     const config = new Config();
     config.COST_ENABLED_GITHUB = true;
     config.OTEL_BY_CLOUD = true;
@@ -58,6 +64,7 @@ describe("Metrics", () => {
       total: 12.34,
       services: { "Copilot / Premium requests": 12.34 },
     };
+    RecordFetchSuccess("github", new Date());
 
     MetricsInit(config);
 
@@ -69,6 +76,7 @@ describe("Metrics", () => {
       value: 12.34,
       attributes: { cloud: "total" },
     });
+    expect(callbacks.has("cloud.cost.service.month-to-date")).toBe(false);
     expect(collect("cloud.cost.service.month-to-date.github")).toContainEqual({
       value: 12.34,
       attributes: {
@@ -76,6 +84,77 @@ describe("Metrics", () => {
         service: "Copilot / Premium requests",
       },
     });
+  });
+
+  it("omits an enabled cloud and the total until it has a successful fetch", () => {
+    const config = new Config();
+    config.COST_ENABLED_GITHUB = true;
+    cost.github = {
+      total: 12.34,
+      services: { "Copilot / Premium requests": 12.34 },
+    };
+
+    MetricsInit(config);
+
+    expect(collect("cloud.cost.month-to-date")).toEqual([]);
+  });
+
+  it("keeps observing the last known cost after a later failed fetch", () => {
+    const config = new Config();
+    config.COST_ENABLED_GITHUB = true;
+    cost.github = {
+      total: 12.34,
+      services: { "Copilot / Premium requests": 12.34 },
+    };
+    RecordFetchSuccess("github", new Date());
+    RecordFetchFailure("github", new Date(), "timeout");
+
+    MetricsInit(config);
+
+    expect(collect("cloud.cost.month-to-date")).toEqual([
+      { value: 12.34, attributes: { cloud: "github" } },
+      { value: 12.34, attributes: { cloud: "total" } },
+    ]);
+  });
+
+  it("observes only successfully fetched clouds in the total", () => {
+    const config = new Config();
+    config.COST_ENABLED_GITHUB = true;
+    config.COST_ENABLED_AWS = true;
+    cost.github = { total: 12.34, services: {} };
+    cost.aws = { total: 5.5, services: {} };
+    RecordFetchSuccess("github", new Date());
+
+    MetricsInit(config);
+
+    expect(collect("cloud.cost.month-to-date")).toEqual([
+      { value: 12.34, attributes: { cloud: "github" } },
+      { value: 12.34, attributes: { cloud: "total" } },
+    ]);
+  });
+
+  it("emits only the generic service gauge when OTEL_BY_CLOUD is false", () => {
+    const config = new Config();
+    config.COST_ENABLED_GITHUB = true;
+    config.OTEL_BY_CLOUD = false;
+    cost.github = {
+      total: 12.34,
+      services: { "Copilot / Premium requests": 12.34 },
+    };
+
+    MetricsInit(config);
+
+    expect(callbacks.has("cloud.cost.service.month-to-date")).toBe(true);
+    expect(callbacks.has("cloud.cost.service.month-to-date.github")).toBe(false);
+    expect(collect("cloud.cost.service.month-to-date")).toEqual([
+      {
+        value: 12.34,
+        attributes: {
+          cloud: "github",
+          service: "Copilot / Premium requests",
+        },
+      },
+    ]);
   });
 
   it("registers an extensible AI-token gauge without inventing a balance", () => {

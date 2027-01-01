@@ -7,15 +7,12 @@ jest.mock("axios");
 
 jest.mock("../OTelContext", () => {
   const moduleLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const span = { end: jest.fn(), setStatus: jest.fn() };
   return {
     mockLogger: moduleLogger,
+    mockSpan: span,
     OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
-    OTelTracer: () => ({
-      startSpan: () => ({
-        end: jest.fn(),
-        setStatus: jest.fn(),
-      }),
-    }),
+    OTelTracer: () => ({ startSpan: () => span }),
   };
 });
 
@@ -27,6 +24,14 @@ function mockLogger(): { info: jest.Mock; warn: jest.Mock; error: jest.Mock } {
   ).mockLogger;
 }
 
+function mockSpan(): { end: jest.Mock; setStatus: jest.Mock } {
+  return (
+    jest.requireMock("../OTelContext") as unknown as {
+      mockSpan: { end: jest.Mock; setStatus: jest.Mock };
+    }
+  ).mockSpan;
+}
+
 describe("DeepSeekCost", () => {
   const mockedAxios = jest.mocked(axios);
   const fakeSpan = {} as unknown as Span;
@@ -36,11 +41,19 @@ describe("DeepSeekCost", () => {
     delete process.env.DEEPSEEK_API_KEY;
   });
 
-  it("should throw when DEEPSEEK_API_KEY is missing", async () => {
+  it("should throw when DEEPSEEK_API_KEY is missing and mark the span as errored", async () => {
     await expect(DeepSeekGetBalance(fakeSpan)).rejects.toThrow(
       "Missing DEEPSEEK_API_KEY",
     );
     expect(mockedAxios.get).not.toHaveBeenCalled();
+    expect(mockSpan().setStatus).toHaveBeenCalledWith({
+      code: 2,
+      message: "Missing DEEPSEEK_API_KEY",
+    });
+    expect(mockSpan().end).toHaveBeenCalledTimes(1);
+    expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSpan().end.mock.invocationCallOrder[0],
+    );
   });
 
   it("should return the balances with a request timeout", async () => {
@@ -69,11 +82,22 @@ describe("DeepSeekCost", () => {
     );
   });
 
-  it("should tolerate a malformed payload", async () => {
+  it("should reject a payload whose balance_infos is not an array", async () => {
     process.env.DEEPSEEK_API_KEY = "sk-test";
     mockedAxios.get.mockResolvedValueOnce({ data: { balance_infos: null } });
 
-    await expect(DeepSeekGetBalance(fakeSpan)).resolves.toEqual([]);
+    await expect(DeepSeekGetBalance(fakeSpan)).rejects.toThrow(
+      "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
+    );
+  });
+
+  it("should reject a payload missing balance_infos", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-test";
+    mockedAxios.get.mockResolvedValueOnce({ data: {} });
+
+    await expect(DeepSeekGetBalance(fakeSpan)).rejects.toThrow(
+      "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
+    );
   });
 
   it("should skip a non-finite balance and warn", async () => {

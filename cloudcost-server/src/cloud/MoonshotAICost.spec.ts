@@ -7,15 +7,12 @@ jest.mock("axios");
 
 jest.mock("../OTelContext", () => {
   const moduleLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const span = { end: jest.fn(), setStatus: jest.fn() };
   return {
     mockLogger: moduleLogger,
+    mockSpan: span,
     OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
-    OTelTracer: () => ({
-      startSpan: () => ({
-        end: jest.fn(),
-        setStatus: jest.fn(),
-      }),
-    }),
+    OTelTracer: () => ({ startSpan: () => span }),
   };
 });
 
@@ -25,6 +22,14 @@ function mockLogger(): { info: jest.Mock; warn: jest.Mock; error: jest.Mock } {
       mockLogger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock };
     }
   ).mockLogger;
+}
+
+function mockSpan(): { end: jest.Mock; setStatus: jest.Mock } {
+  return (
+    jest.requireMock("../OTelContext") as unknown as {
+      mockSpan: { end: jest.Mock; setStatus: jest.Mock };
+    }
+  ).mockSpan;
 }
 
 describe("MoonshotAICost", () => {
@@ -37,11 +42,19 @@ describe("MoonshotAICost", () => {
   });
 
   describe("MoonshotAIGetBalance", () => {
-    it("should throw when MOONSHOTAI_API_KEY is missing", async () => {
+    it("should throw when MOONSHOTAI_API_KEY is missing and mark the span as errored", async () => {
       await expect(MoonshotAIGetBalance(fakeSpan)).rejects.toThrow(
         "Missing MOONSHOTAI_API_KEY",
       );
       expect(mockedAxios.get).not.toHaveBeenCalled();
+      expect(mockSpan().setStatus).toHaveBeenCalledWith({
+        code: 2,
+        message: "Missing MOONSHOTAI_API_KEY",
+      });
+      expect(mockSpan().end).toHaveBeenCalledTimes(1);
+      expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSpan().end.mock.invocationCallOrder[0],
+      );
     });
 
     it("should return the available balance in USD", async () => {
@@ -74,13 +87,22 @@ describe("MoonshotAICost", () => {
       );
     });
 
-    it("should return an empty list when the response has no balance", async () => {
+    it("should reject a payload missing data.available_balance", async () => {
+      process.env.MOONSHOTAI_API_KEY = "sk-test";
+      mockedAxios.get.mockResolvedValueOnce({ data: { data: {} } });
+
+      await expect(MoonshotAIGetBalance(fakeSpan)).rejects.toThrow(
+        "Moonshot AI balance API returned an invalid payload: missing data.available_balance",
+      );
+    });
+
+    it("should reject a payload with no data envelope", async () => {
       process.env.MOONSHOTAI_API_KEY = "sk-test";
       mockedAxios.get.mockResolvedValueOnce({ data: {} });
 
-      const balances = await MoonshotAIGetBalance(fakeSpan);
-
-      expect(balances).toEqual([]);
+      await expect(MoonshotAIGetBalance(fakeSpan)).rejects.toThrow(
+        "Moonshot AI balance API returned an invalid payload: missing data.available_balance",
+      );
     });
 
     it("should report a non-finite balance as unknown and warn", async () => {

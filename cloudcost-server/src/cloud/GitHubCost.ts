@@ -94,7 +94,12 @@ export async function GitHubGetMonthCurrent(
     }
 
     for (const [service, amount] of Object.entries(services)) {
-      services[service] = parseFloat(amount.toFixed(2));
+      const rounded = parseFloat(amount.toFixed(2));
+      if (rounded === 0) {
+        delete services[service];
+      } else {
+        services[service] = rounded;
+      }
     }
     span.end();
     return { total: parseFloat(total.toFixed(2)), services };

@@ -85,10 +85,20 @@ async function exchangeJobToken(
 
   let response;
   try {
-    response = await axios.post(`${baseUrl}/api/v1/jobToken/exchange`, body, {
-      headers: { Accept: "application/json" },
-      timeout: COST_HTTP_TIMEOUT_MS,
-    });
+    response = await WithRetry(
+      () =>
+        axios.post(`${baseUrl}/api/v1/jobToken/exchange`, body, {
+          headers: { Accept: "application/json" },
+          timeout: COST_HTTP_TIMEOUT_MS,
+        }),
+      {
+        onRetry: (err, attempt, delayMs) =>
+          logger.warn(
+            `Qoder token exchange request failed (attempt ${attempt}): ${(err as Error).message}, retrying in ${delayMs} ms`,
+            span,
+          ),
+      },
+    );
   } catch (err) {
     const status = GetErrorStatusCode(err);
     if (status === undefined) {
@@ -235,7 +245,6 @@ export async function QoderGetBalance(
   try {
     const personalToken = (process.env.QODER_PERSONAL_ACCESS_TOKEN || "").trim();
     if (!personalToken) {
-      span.end();
       throw new Error("Missing QODER_PERSONAL_ACCESS_TOKEN");
     }
 

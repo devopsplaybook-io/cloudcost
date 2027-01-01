@@ -110,6 +110,29 @@ describe("AlibabaCloudCost", () => {
     );
   });
 
+  it("should omit services whose rounded cost is zero while keeping the total", async () => {
+    queryAccountBillMock.mockResolvedValueOnce({
+      body: {
+        data: {
+          items: {
+            item: [
+              { productName: "ECS", pretaxAmount: 10 },
+              { productName: "ECS", pretaxAmount: -10 },
+              { productName: "Tiny", pretaxAmount: 0.001 },
+              { productName: "Free" },
+              { productName: "OSS", pretaxAmount: 2.25 },
+            ],
+          },
+        },
+      },
+    });
+
+    await expect(AlibabaCloudGetMonthCurrent(fakeSpan)).resolves.toEqual({
+      total: 2.25,
+      services: { OSS: 2.25 },
+    });
+  });
+
   it("should accept explicit USD amounts", async () => {
     queryAccountBillMock.mockResolvedValueOnce({
       body: {

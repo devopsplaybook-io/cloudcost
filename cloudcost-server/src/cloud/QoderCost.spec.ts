@@ -11,15 +11,12 @@ jest.mock("axios");
 
 jest.mock("../OTelContext", () => {
   const moduleLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const span = { end: jest.fn(), setStatus: jest.fn() };
   return {
     mockLogger: moduleLogger,
+    mockSpan: span,
     OTelLogger: () => ({ createModuleLogger: () => moduleLogger }),
-    OTelTracer: () => ({
-      startSpan: () => ({
-        end: jest.fn(),
-        setStatus: jest.fn(),
-      }),
-    }),
+    OTelTracer: () => ({ startSpan: () => span }),
   };
 });
 
@@ -29,6 +26,14 @@ function mockLogger(): { info: jest.Mock; warn: jest.Mock; error: jest.Mock } {
       mockLogger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock };
     }
   ).mockLogger;
+}
+
+function mockSpan(): { end: jest.Mock; setStatus: jest.Mock } {
+  return (
+    jest.requireMock("../OTelContext") as unknown as {
+      mockSpan: { end: jest.Mock; setStatus: jest.Mock };
+    }
+  ).mockSpan;
 }
 
 function httpError(status: number, headers?: Record<string, string>): Error {
@@ -77,12 +82,20 @@ describe("QoderCost", () => {
   });
 
   describe("QoderGetBalance", () => {
-    it("should throw when QODER_PERSONAL_ACCESS_TOKEN is missing", async () => {
+    it("should throw when QODER_PERSONAL_ACCESS_TOKEN is missing and mark the span as errored", async () => {
       await expect(QoderGetBalance(fakeSpan)).rejects.toThrow(
         "Missing QODER_PERSONAL_ACCESS_TOKEN",
       );
       expect(mockedAxios.post).not.toHaveBeenCalled();
       expect(mockedAxios.get).not.toHaveBeenCalled();
+      expect(mockSpan().setStatus).toHaveBeenCalledWith({
+        code: 2,
+        message: "Missing QODER_PERSONAL_ACCESS_TOKEN",
+      });
+      expect(mockSpan().end).toHaveBeenCalledTimes(1);
+      expect(mockSpan().setStatus.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSpan().end.mock.invocationCallOrder[0],
+      );
     });
 
     it("should exchange the PAT and parse plan, addon and dedicated buckets", async () => {
@@ -341,6 +354,25 @@ describe("QoderCost", () => {
 
       expect(result.error).toBeUndefined();
       expect(mockedAxios.get).toHaveBeenCalledTimes(2);
+    });
+
+    it("should retry the token exchange on a retryable 5xx response", async () => {
+      process.env.QODER_PERSONAL_ACCESS_TOKEN = "pt-secret";
+      mockedAxios.post
+        .mockRejectedValueOnce(httpError(503, { "retry-after": "0" }))
+        .mockResolvedValueOnce(mockExchange());
+      mockedAxios.get.mockResolvedValueOnce({ data: usageData() });
+
+      const result = await QoderGetBalance(fakeSpan);
+
+      expect(result.error).toBeUndefined();
+      expect(result.balances).toContainEqual({
+        provider: "qoder",
+        bucket: "plan",
+        remaining: 0,
+      });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(2);
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
     });
 
     it("should omit a missing dedicated package list and warn", async () => {

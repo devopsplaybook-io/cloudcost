@@ -54,13 +54,15 @@ export async function CostCollectorFetch(): Promise<void> {
             outcomes.set(cloud.key, true);
             RecordFetchSuccess(cloud.key, new Date());
             cost[cloud.key] = amount;
-            span.addEvent(`${cloud.label} cost: ` + JSON.stringify(amount));
+            span.addEvent(
+              `${cloud.label} cost: $${amount.total} (${Object.keys(amount.services).length} services)`,
+            );
             logger.info(
               `Current month ${cloud.label} cost: $${amount.total}`,
               span,
             );
             Object.entries(amount.services).forEach(([service, amount]) => {
-              logger.info(`${cloud.label} - ${service}: $${amount}`, span);
+              logger.debug(`${cloud.label} - ${service}: $${amount}`, span);
             });
           })
           .catch((err) => {
