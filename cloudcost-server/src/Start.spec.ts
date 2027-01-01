@@ -79,7 +79,6 @@ jest.mock("./Config", () => {
   };
   return {
     Config: jest.fn(() => instance),
-    DEFAULT_COST_FETCH_CRON: "0 */12 * * *",
   };
 });
 
@@ -115,7 +114,12 @@ jest.mock("fs-extra", () => ({
 }));
 
 jest.mock("node-cron", () => ({
-  validate: jest.fn((expression: string) => expression !== "invalid-cron"),
+  // Mirrors node-cron 4.7: malformed and blank patterns return false, they do
+  // not throw.
+  validate: jest.fn(
+    (expression: string) =>
+      expression.trim() !== "" && expression !== "invalid-cron",
+  ),
   schedule: jest.fn(() => ({ start: jest.fn(), stop: jest.fn() })),
 }));
 
@@ -329,19 +333,26 @@ describe("Start", () => {
     expect(CostCollectorFetch).toHaveBeenCalledTimes(2);
   });
 
-  it("should fall back to the default fetch cron when COST_FETCH_CRON is invalid and stay up", async () => {
+  it("should fail startup when COST_FETCH_CRON is invalid, without a heartbeat", async () => {
     mockConfig.COST_FETCH_CRON = "invalid-cron";
 
-    await expect(Start()).resolves.toBeUndefined();
+    await expect(Start()).rejects.toThrow("Invalid COST_FETCH_CRON");
 
     expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.stringContaining("Invalid COST_FETCH_CRON"),
+      "Invalid COST_FETCH_CRON cron expression: invalid-cron",
     );
-    expect(cron.schedule).toHaveBeenCalledWith(
-      "0 */12 * * *",
-      expect.any(Function),
-      { noOverlap: true, timezone: "UTC" },
-    );
+    expect(cron.schedule).not.toHaveBeenCalled();
+    expect(CostCollectorFetch).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("should fail startup when COST_FETCH_CRON is empty, without a heartbeat", async () => {
+    mockConfig.COST_FETCH_CRON = "";
+
+    await expect(Start()).rejects.toThrow("Invalid COST_FETCH_CRON");
+
+    expect(cron.schedule).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
   });
 
   it("should continue booting when the initial config load fails", async () => {
@@ -564,6 +575,24 @@ describe("Start", () => {
 
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining("Invalid COST_NOTIFICATION_SUMMARY_SCHEDULE"),
+    );
+    expect(cron.schedule).toHaveBeenCalledTimes(1);
+    expect(cron.schedule).toHaveBeenCalledWith(
+      "0 */12 * * *",
+      expect.any(Function),
+      { noOverlap: true, timezone: "UTC" },
+    );
+    expect(writeFile).toHaveBeenCalledWith(
+      "/tmp/cloudcost-heartbeat",
+      expect.any(String),
+    );
+  });
+
+  it("should write the heartbeat only after the fetch cron was scheduled", async () => {
+    await Start();
+
+    expect(jest.mocked(cron.schedule).mock.invocationCallOrder[0]).toBeLessThan(
+      (writeFile as unknown as jest.Mock).mock.invocationCallOrder[0],
     );
   });
 

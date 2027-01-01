@@ -1,7 +1,7 @@
 import { StandardMeter, StandardTracer } from "@devopsplaybook.io/otel-utils";
 import { unwatchFile, watchFile, writeFile } from "fs-extra";
 import * as cron from "node-cron";
-import { Config, DEFAULT_COST_FETCH_CRON } from "./Config";
+import { Config } from "./Config";
 import { CostCollectorFetch, CostCollectorInit } from "./CostCollector";
 import { MetricsInit } from "./Metrics";
 import {
@@ -106,12 +106,16 @@ async function RunFetchCycle(): Promise<void> {
 }
 
 function ScheduleFetchCron(config: Config): void {
-  let fetchCronExpression = config.COST_FETCH_CRON;
+  const fetchCronExpression = config.COST_FETCH_CRON;
   if (!cron.validate(fetchCronExpression)) {
+    // No fallback: a rejected expression must fail startup (App.ts exits 1)
+    // instead of silently running a different schedule than configured.
     logger.error(
-      `Invalid COST_FETCH_CRON cron expression: ${fetchCronExpression}, falling back to default ${DEFAULT_COST_FETCH_CRON}`,
+      `Invalid COST_FETCH_CRON cron expression: ${fetchCronExpression}`,
     );
-    fetchCronExpression = DEFAULT_COST_FETCH_CRON;
+    throw new Error(
+      `Invalid COST_FETCH_CRON cron expression: ${fetchCronExpression}`,
+    );
   }
   const cronTask = cron.schedule(
     fetchCronExpression,
@@ -247,11 +251,6 @@ export async function Start(): Promise<void> {
   OTelSetTracer(new StandardTracer(config));
   OTelSetMeter(new StandardMeter(config));
   await OTelLogger().initOTel(config);
-  // Only start the heartbeat once OTel initialized: a failed init must keep
-  // the liveness probe unhealthy instead of masking the failure.
-  WriteHeartbeat();
-  heartbeatTimer = setInterval(WriteHeartbeat, HEARTBEAT_INTERVAL_MS);
-  heartbeatTimer.unref?.();
   config.logEffectiveConfiguration();
 
   const span = OTelTracer().startSpan("init");
@@ -264,6 +263,12 @@ export async function Start(): Promise<void> {
   // fetch can never prevent the periodic runs from being registered.
   ScheduleFetchCron(config);
   ScheduleSummaryCron(config);
+  // Only start the heartbeat once OTel initialized and both schedules were
+  // accepted: a failed init or a rejected fetch cron must keep the liveness
+  // probe unhealthy instead of masking the failure.
+  WriteHeartbeat();
+  heartbeatTimer = setInterval(WriteHeartbeat, HEARTBEAT_INTERVAL_MS);
+  heartbeatTimer.unref?.();
   span.end();
 
   // The notifications of the initial run establish the alerting baselines.
