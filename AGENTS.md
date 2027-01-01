@@ -211,16 +211,6 @@ Multi-stage Dockerfile:
 
 ## Dependency updates
 
-- `.github/dependabot.yml` opens weekly grouped PRs for npm (`/cloudcost-server`) and for GitHub Actions, with `labels: ["dependencies"]` and `chore` commit prefixes.
-- The shared PR Check `version-check` requires the PR head's root `package.json` version to be greater than `main`. Dependabot only bumps the dependency manifests, so a bot PR fails that gate until the standard version bump is applied on its branch — this is intentional, not a regression. Do not disable the gate or force-merge.
-- To make a Dependabot (or any dependency-update) PR mergeable, bump both manifests together and push the bump to the bot branch:
-
-  ```bash
-  npm version <new-minor>.0 --no-git-tag-version
-  cd cloudcost-server && npm version <new-minor>.0 --no-git-tag-version
-  cd .. && git add package.json package-lock.json cloudcost-server/package.json cloudcost-server/package-lock.json
-  git commit -m "chore: bump version to <new-minor>.0"
-  ```
-
+- The shared PR Check `version-check` requires the PR head's root `package.json` version to be greater than `main`; any dependency-update PR must therefore bump both manifests together (see Important Notes). Do not disable the gate or force-merge.
 - `@types/node-cron` is deliberately **not** a dependency: `node-cron` 4.x ships its own types, and the `@types` package is a deprecated stub past version 3.x. Do not re-add it.
 - The PR Check also runs the dependency-audit gate (`audit_enabled: true` in `.github/workflows/pr-check.yml`): an unallowlisted high/critical **production** advisory fails the build; dev advisories are reported only. If a high/critical advisory can only be accepted temporarily, add a time-bounded entry to `.github/audit-allowlist.json` using the schema `{ "advisories": [{ "id", "package", "scope": "runtime", "expires", "reason", "owner" }] }`; fix or upgrade instead whenever possible.
