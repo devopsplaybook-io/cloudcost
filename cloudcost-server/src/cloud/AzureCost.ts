@@ -32,6 +32,33 @@ interface UsagePage {
   rows: NonNullable<UsageResult["rows"]>;
 }
 
+type ParsedUsagePage = UsagePage & { nextLink?: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Normalize a usage response into `{ columns, rows, nextLink }`. ARM wraps the
+ * result in a `properties` envelope; the SDK deserializer spreads it back onto
+ * the object it returns, but the raw continuation POST bypasses the SDK and so
+ * stays wrapped. The wrapped envelope wins whenever it is present.
+ */
+function parseUsagePage(data: unknown): ParsedUsagePage {
+  if (!isRecord(data)) {
+    return { columns: [], rows: [] };
+  }
+  const body = isRecord(data.properties) ? data.properties : data;
+  return {
+    columns: Array.isArray(body.columns) ? body.columns : [],
+    rows: Array.isArray(body.rows) ? body.rows : [],
+    nextLink:
+      typeof body.nextLink === "string" && body.nextLink.length > 0
+        ? body.nextLink
+        : undefined,
+  };
+}
+
 /**
  * Run the Azure Cost Management query and follow `nextLink` to completion.
  * The continuation contract is to re-POST the original QueryDefinition body to
@@ -50,10 +77,11 @@ async function queryUsageWithRetry(
       const first = await client.query.usage(scope, parameters, {
         requestOptions: { timeout: COST_HTTP_TIMEOUT_MS },
       });
-      const columns = first?.columns ?? [];
-      const rows = [...(first?.rows ?? [])];
+      const firstPage = parseUsagePage(first);
+      const columns = firstPage.columns;
+      const rows = [...firstPage.rows];
 
-      let nextLink = first?.nextLink;
+      let nextLink = firstPage.nextLink;
       let pages = 1;
       while (nextLink) {
         if (pages >= MAX_PAGES) {
@@ -77,8 +105,15 @@ async function queryUsageWithRetry(
           },
           timeout: COST_HTTP_TIMEOUT_MS,
         });
-        rows.push(...(response.data?.rows ?? []));
-        nextLink = response.data?.nextLink;
+        const page = parseUsagePage(response.data);
+        rows.push(...page.rows);
+        if (page.nextLink && page.rows.length === 0) {
+          logger.warn(
+            `Azure Cost Management continuation page ${pages} reported a nextLink but yielded no rows; results may be incomplete`,
+            span,
+          );
+        }
+        nextLink = page.nextLink;
         pages += 1;
       }
 
