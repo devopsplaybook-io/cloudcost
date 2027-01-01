@@ -1,8 +1,10 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import axios from "axios";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { WithRetry } from "../Retry";
 import { COST_HTTP_TIMEOUT_MS, ToFiniteNumber } from "./CostBreakdownInterface";
+import { WithFetchSpan } from "./FetchSpan";
+import { ValidateEnvelope } from "./BalanceEnvelope";
 
 const logger = OTelLogger().createModuleLogger("DeepSeekCost");
 
@@ -16,9 +18,7 @@ export interface DeepSeekBalance {
 export async function DeepSeekGetBalance(
   context: Span,
 ): Promise<DeepSeekBalance[]> {
-  const span = OTelTracer().startSpan("DeepSeekGetBalance", context);
-
-  try {
+  return WithFetchSpan("DeepSeekGetBalance", context, async (span) => {
     const apiKey = process.env.DEEPSEEK_API_KEY || "";
 
     if (!apiKey) {
@@ -44,10 +44,14 @@ export async function DeepSeekGetBalance(
     );
 
     const data = response.data;
-    if (!Array.isArray(data?.balance_infos)) {
-      throw new Error(
+    const check = ValidateEnvelope(
+      data,
+      (d) => Array.isArray(d?.balance_infos),
+      () =>
         "DeepSeek balance API returned an invalid payload: balance_infos must be an array",
-      );
+    );
+    if (!check.ok) {
+      throw new Error(check.error);
     }
     const balances: DeepSeekBalance[] = [];
 
@@ -67,14 +71,9 @@ export async function DeepSeekGetBalance(
       });
     }
 
-    span.end();
     for (const b of balances) {
       logger.info(`DeepSeek balance: ${b.total_balance} ${b.currency}`, span);
     }
     return balances;
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+  });
 }

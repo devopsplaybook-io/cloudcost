@@ -1,5 +1,5 @@
 import { Span } from "@opentelemetry/sdk-trace";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import {
   CostExplorerClient,
   GetCostAndUsageCommand,
@@ -12,6 +12,7 @@ import {
 } from "./CostBreakdownInterface";
 import { GetUtcMonthWindow } from "./MonthWindow";
 import { WithTimeout } from "../Timeout";
+import { WithFetchSpan } from "./FetchSpan";
 
 const logger = OTelLogger().createModuleLogger("AWSCost");
 
@@ -22,9 +23,7 @@ const MAX_PAGES = 50;
 export async function AWSGetMonthCurrent(
   context: Span,
 ): Promise<CostBreakdownInterface> {
-  const span = OTelTracer().startSpan("AWSCostGetMonthCurrent", context);
-
-  try {
+  return WithFetchSpan("AWSCostGetMonthCurrent", context, async (span) => {
     const client = new CostExplorerClient({});
     const window = GetUtcMonthWindow();
 
@@ -91,11 +90,6 @@ export async function AWSGetMonthCurrent(
       if (amount === 0) delete services[service];
     }
 
-    span.end();
     return { total: parseFloat(total.toFixed(2)), services };
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+  });
 }

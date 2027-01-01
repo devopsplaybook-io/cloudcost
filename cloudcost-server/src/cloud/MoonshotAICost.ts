@@ -1,8 +1,10 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import axios from "axios";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { WithRetry } from "../Retry";
 import { COST_HTTP_TIMEOUT_MS, ToFiniteNumber } from "./CostBreakdownInterface";
+import { WithFetchSpan } from "./FetchSpan";
+import { ValidateEnvelope } from "./BalanceEnvelope";
 
 const logger = OTelLogger().createModuleLogger("MoonshotAICost");
 
@@ -16,9 +18,7 @@ export interface MoonshotAIBalance {
 export async function MoonshotAIGetBalance(
   context: Span,
 ): Promise<MoonshotAIBalance[]> {
-  const span = OTelTracer().startSpan("MoonshotAIGetBalance", context);
-
-  try {
+  return WithFetchSpan("MoonshotAIGetBalance", context, async (span) => {
     const apiKey = process.env.MOONSHOTAI_API_KEY || "";
 
     if (!apiKey) {
@@ -44,10 +44,14 @@ export async function MoonshotAIGetBalance(
     );
 
     const data = response.data;
-    if (data?.data?.available_balance === undefined) {
-      throw new Error(
+    const check = ValidateEnvelope(
+      data,
+      (d) => d?.data?.available_balance !== undefined,
+      () =>
         "Moonshot AI balance API returned an invalid payload: missing data.available_balance",
-      );
+    );
+    if (!check.ok) {
+      throw new Error(check.error);
     }
     const balances: MoonshotAIBalance[] = [];
 
@@ -64,7 +68,6 @@ export async function MoonshotAIGetBalance(
       });
     }
 
-    span.end();
     for (const b of balances) {
       logger.info(
         `Moonshot AI balance: ${b.available_balance} ${b.currency}`,
@@ -72,9 +75,5 @@ export async function MoonshotAIGetBalance(
       );
     }
     return balances;
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+  });
 }

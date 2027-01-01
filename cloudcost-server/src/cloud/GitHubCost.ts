@@ -1,6 +1,6 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import axios from "axios";
-import { OTelLogger, OTelTracer } from "../OTelContext";
+import { OTelLogger } from "../OTelContext";
 import { Config } from "../Config";
 import { WithRetry } from "../Retry";
 import {
@@ -8,6 +8,7 @@ import {
   CostBreakdownInterface,
   RequireFiniteAmount,
 } from "./CostBreakdownInterface";
+import { WithFetchSpan } from "./FetchSpan";
 
 const logger = OTelLogger().createModuleLogger("GitHubCost");
 
@@ -27,9 +28,7 @@ export async function GitHubGetMonthCurrent(
   context: Span,
   config?: Config,
 ): Promise<CostBreakdownInterface> {
-  const span = OTelTracer().startSpan("GitHubCostGetMonthCurrent", context);
-
-  try {
+  return WithFetchSpan("GitHubCostGetMonthCurrent", context, async (span) => {
     const token = process.env.GITHUB_TOKEN || "";
     const account =
       process.env.GITHUB_ACCOUNT || config?.GITHUB_ACCOUNT || "";
@@ -101,11 +100,6 @@ export async function GitHubGetMonthCurrent(
         services[service] = rounded;
       }
     }
-    span.end();
     return { total: parseFloat(total.toFixed(2)), services };
-  } catch (err) {
-    span.setStatus({ code: 2, message: (err as Error).message });
-    span.end();
-    throw err;
-  }
+  });
 }
